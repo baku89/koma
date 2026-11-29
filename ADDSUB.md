@@ -1,520 +1,519 @@
-# ADDSUB.md — koma の `addsub` ブランチ（積層と切削）の文脈
+# ADDSUB.md — context for koma's `addsub` branch (Addition and Subtraction)
 
-このブランチ（`addsub`）は [baku89/koma](https://github.com/baku89/koma) の作品用ブランチで、作品「積層と切削（Addition and Subtraction / addsub）」の撮影システムとして使う。`main` の koma は汎用のコマ撮りアプリ。このブランチでは、コマ撮りの1コマごとに **フライス盤による切削** と **6軸モーションコントロールリグ（Box Rig）によるカメラ移動**、**周囲のLED照明** を制御する。
+This branch (`addsub`) is the artwork branch of [baku89/koma](https://github.com/baku89/koma), used as the shooting system for the work "積層と切削 (Addition and Subtraction / addsub)". koma on `main` is a general-purpose stop-motion app. On this branch, for each stop-motion frame, koma controls **cutting by a mill**, **camera movement by a 6-axis motion control rig (Box Rig)**, and **the surrounding LED lighting**.
 
-koma 全体のプロジェクト知識（Tethr、アセット保存、Preview、性能、Popover など）は `CLAUDE.md` にある。このブランチの `CLAUDE.md` の冒頭に `@ADDSUB.md` を1行足して読み込ませる（`main` にマージするときにこの行を持ち込まない）。このファイルはそれに足す、作品・展示・ハードウェア側の文脈。
+Project knowledge for koma as a whole (Tethr, asset storage, Preview, performance, Popover, etc.) is in `CLAUDE.md`. On this branch, one line `@ADDSUB.md` is added at the top of `CLAUDE.md` to load this file (do not carry that line over when merging into `main`). This file adds to that: context on the artwork, exhibition and hardware side.
 
-- 返信・説明は日本語。コード、コマンド、パス、識別子はそのまま
-- tweeq / tethr は `dev_modules/` の vendored submodule を直接編集する（`main` と同じ）
-
----
-
-## 1. 作品と展示
-
-- 作品: ブロックをCNCで1コマずつ削り、そのたびに撮影するストップモーション。Strata-cut Animation（Fischinger、David Daniels、宇佐美毅）の系譜
-- 展示: 東京都写真美術館「日本の新進作家 vol.23」。展示名は「Milling Stop-Motion」
-- 会期: **2026-09-30 〜 2027-01-17**。会期中ずっと会場で公開制作する
-- 撮り方: straight-ahead（頭から順に、1本の連続ショット）。最終的に短編映像に圧縮する
-- 尺の目安: 2.5〜3分 @ **18fps** → おおよそ 2,700〜3,240コマ
-- 音楽: Max Cooper。124 BPM。構成は冒頭 ~40秒がアンビエント、その後リズムが立ち上がる。撮影を進めながら映像を共有し、音と往復して詰めていく
-- 作品ページ（devlog）: https://baku89.com/assembling-anew
-
-### 運用条件（ソフトの設計に効くもの）
-
-- **3.5ヶ月の連続運用**。会場には常に作者か助っ人がいる（無人運転ではない）。作者が不在の期間（2026-11 上旬〜下旬）は助っ人が回す
-  - → 作者以外でも「再開」「止める」「異常から戻す」ができるUIが要る
-- 館の開館時間内で撮る。電源断・ブラウザ再起動・PCスリープからの復帰を前提にする
-- 観客が見ている前で動く。動作中の安全（非常停止、筐体内への手の侵入）は展示エンジニアと相談済みの範囲で扱う
-- 精度より **再現性（repeatability）** を優先。目標は各回転軸 ~0.0015°
-- 信頼性の主戦略は **park frame（毎コマ同じ基準姿勢で撮る参照フレーム）＋フィデューシャルマーカー**。機械精度で詰めるより、あとから検出・補正できる状態を保つ
+- Replies and explanations are in Japanese. Code, commands, paths and identifiers stay as they are
+- tweeq / tethr: edit the vendored submodules under `dev_modules/` directly (same as `main`)
 
 ---
 
-## 2. 1コマの流れ（想定）
+## 1. The work and the exhibition
 
-実装はまだ固まっていない。現時点での想定手順:
+- Work: stop motion in which a block is cut by CNC one frame at a time and shot each time. In the lineage of Strata-cut Animation (Fischinger, David Daniels, Usami (宇佐美毅))
+- Exhibition: Tokyo Photographic Art Museum, "Contemporary Japanese Photography vol.23" (日本の新進作家 vol.23). The exhibit is titled "Milling Stop-Motion"
+- Period: **2026-09-30 – 2027-01-17**. Production happens in public at the venue for the whole period
+- Shooting style: straight-ahead (in order from the start, one continuous shot). Finally compressed into a short film
+- Target length: 2.5–3 min @ **18fps** → roughly 2,700–3,240 frames
+- Music: Max Cooper. 124 BPM. Structure: the first ~40 s is ambient, then the rhythm comes in. Footage is shared as shooting progresses, refined back and forth with the sound
+- Work page (devlog): https://baku89.com/assembling-anew
 
-1. フライス盤で1コマ分の切削（CAM で書き出したそのコマの G-code を FluidNC に流す。集塵の on/off も G-code の中に書く）。Box Rig の移動は G-code を書き出さず、koma がカメラ姿勢から逆運動学（10章）で計算して送る
-2. スピンドル停止・主軸退避を確認
-3. フライス盤の X 軸を撮影位置まで突き出し、ブロックを本体から離れた場所に出す（フライス盤 +X = world +Z、F面側）
-4. Box Rig をそのコマのカメラ姿勢へ移動
-5. LED をそのコマの状態に設定（SHOW の ACK を待つ）
-6. 揺れが収まるのを待って撮影（Tethr / Sigma fp）。待ち時間は固定値で始め、ライブビューのフレーム間の差分が収まったかで判定できるとよい
-7. 必要に応じて park 姿勢で参照ショット
-8. X 軸を切削位置に戻し、次のコマへ
+### Operating conditions (those that affect software design)
 
-各ステップは「完了を確認してから次へ」を原則にする（FluidNC の `Idle` 状態、LED の ACK、撮影完了イベント）。途中で止まったとき、どのステップから再開すればよいか分かる状態を project に残す。
-
-**撮影位置（X の突き出し）について**
-
-- 撮影位置は毎コマ同じ座標に固定する。（2026-10-16）値は Work X 0 / Y 100 / Z 0、`config.ts` の `MILL_SHOOT_POSITION` に持つ（project の設定ではない）
-- カメラから見たブロックの位置は、この X 移動の再現性にも左右される。park 参照ショットとマーカーで、ずれを検出できるようにしておく
-- 12章の手順3（Box Rig とフライス盤の位置合わせ）は、撮影位置に出した状態で行う
-- 撮影中もフライス盤のモーターは励磁したままにして、テーブルが動かないようにする
+- **3.5 months of continuous operation**. The artist or a helper is always at the venue (not unattended operation). While the artist is away (early to late 2026-11) helpers run it
+  - → needs a UI where someone other than the artist can "resume", "stop" and "recover from a fault"
+- Shoot within the museum's opening hours. Assume recovery from power loss, browser restart and PC sleep
+- It runs in front of visitors. Safety during operation (emergency stop, hands entering the enclosure) is handled within the scope agreed with the exhibition engineer
+- Prioritize **repeatability** over accuracy. Target ~0.0015° per rotary axis
+- Main reliability strategy: **park frame (a reference frame shot in the same reference pose every frame) + fiducial markers**. Rather than chasing mechanical accuracy, keep things in a state where errors can be detected and corrected afterwards
 
 ---
 
-## 3. ハードウェア
+## 2. Flow of one frame (planned)
 
-### 3.0 座標系
+The implementation is not settled yet. The currently planned procedure:
 
-- **Box Rig の座標系を previz（Houdini）と同じ Y-up の右手系にする**。これを world 座標と呼ぶ
-  - +X = R面、−X = L面、+Y = 上、+Z = F面、−Z = B面（LED の面の名前と同じ）
-  - previz のカメラ位置と回転は、変換なしで Box Rig の座標になる
-- Box Rig の FluidNC の軸もこれに合わせる: X = ガントリー送り、Y = 縦軸、Z = キャリッジ送り、A/B/C = rx/ry/rz
-  - 以前の Z-up での呼び名からの読み替え: 旧 Z（縦）→ Y、旧 Y（キャリッジ）→ Z。旧 Y と新 Z は向きが逆になるので、方向ピンの反転とホーミング方向を合わせ直す
-  - 新しい +Z 側が F面になっているか要確認
-- **フライス盤は FluidNC・G-code とも一般的な Z-up のまま**にする。CAM は工具軸が Z であることを前提にしているため
-- フライス盤は正面が L面（world −X）を向くように置く。この向きでは、フライス盤の軸と world の軸がこう対応する
-  - フライス盤 +X（正面から見て右）→ world +Z（F面側）
-  - フライス盤 +Y（奥）→ world +X
-  - フライス盤 +Z（上）→ world +Y
-  - world = (mill Y, mill Z, mill X) + t。軸を巡回させただけなので右手系のまま
-- koma と previz では、フライス盤をこの向きに回して t だけずらして置いたものとして扱い、座標は全部 world で持つ。G-code に書き出すときだけフライス盤の座標に戻す（CAM の座標系の設定で行う）
-- t は 12章の手順3で求める
+1. Cut one frame's worth on the mill (stream that frame's G-code exported from CAM to FluidNC. Dust collection on/off is also written in the G-code). Box Rig moves are not exported as G-code; koma computes them from the camera pose by inverse kinematics (§10) and sends them
+2. Confirm spindle stop and spindle retract
+3. Extend the mill's X axis to the shooting position, bringing the block out away from the machine body (mill +X = world +Z, F-face side)
+4. Move the Box Rig to that frame's camera pose
+5. Set the LEDs to that frame's state (wait for the SHOW ACK)
+6. Wait for the shake to settle, then shoot (Tethr / Sigma fp). Start with a fixed wait; ideally judge by whether the difference between live view frames has settled
+7. If needed, a reference shot in the park pose
+8. Return the X axis to the cutting position, on to the next frame
 
-### 3.1 Box Rig（自作 6軸モーションコントロールリグ）
+Principle for each step: "confirm completion before moving on" (FluidNC `Idle` state, LED ACK, capture-complete event). When it stops midway, leave state in the project that shows which step to resume from.
 
-1500mm 立方の箱の中で、カメラを吊り下げて動かす。
+**About the shooting position (X extension)**
 
-- 軸構成は「H」字型: 2本のレールの間を 1500mm のブリッジが渡る。ブリッジが X 方向に、キャリッジがブリッジに沿って Z 方向に動く。キャリッジから縦軸（Y）が下向きに伸び、その先にパン/ティルト/ロールの雲台、その先にカメラ
-- カメラ: Sigma fp
-- 縦軸（Y）のストローク: ~1250mm
-- **吊り下げた縦軸は剛性が低く揺れやすい**。特にガントリー（X）の加減速で先端のカメラが振れる
-  - FluidNC の `acceleration_mm_per_sec2` をかなり低くする（特に X）
-  - FluidNC の加減速は台形で、S字（ジャーク制限）は無いはずなので、効くのは加速度を下げることくらい
-  - 移動後は揺れが収まるのを待ってから撮る（2章）
-- フレーム: V-Slot 2040 × 1500mm
+- The shooting position is fixed at the same coordinates every frame. (2026-10-16) The value is Work X 0 / Y 100 / Z 0, held in `MILL_SHOOT_POSITION` in `config.ts` (not a project setting)
+- The block's position as seen from the camera also depends on the repeatability of this X move. Keep the offset detectable with the park reference shot and markers
+- Step 3 of §12 (aligning the Box Rig and the mill) is done with the table extended to the shooting position
+- Keep the mill's motors energized during shooting so the table does not move
 
-**駆動と steps_per_mm（1/8 step = 1600 steps/rev）**
+---
 
-| 軸 | 機構 | steps_per_mm |
+## 3. Hardware
+
+### 3.0 Coordinate systems
+
+- **The Box Rig's coordinate system is the same Y-up right-handed system as previz (Houdini)**. This is called world coordinates
+  - +X = R face, −X = L face, +Y = up, +Z = F face, −Z = B face (same as the LED face names)
+  - previz camera position and rotation become Box Rig coordinates with no conversion
+- The Box Rig's FluidNC axes match this too: X = gantry travel, Y = vertical axis, Z = carriage travel, A/B/C = rx/ry/rz
+  - Mapping from the earlier Z-up names: old Z (vertical) → Y, old Y (carriage) → Z. Old Y and new Z point in opposite directions, so redo the direction-pin inversion and homing direction
+  - Need to check that the new +Z side is the F face
+- **The mill stays conventional Z-up for both FluidNC and G-code**, because CAM assumes the tool axis is Z
+- The mill is placed with its front facing the L face (world −X). In this orientation the mill axes map to world axes as follows
+  - mill +X (right as seen from the front) → world +Z (F-face side)
+  - mill +Y (back) → world +X
+  - mill +Z (up) → world +Y
+  - world = (mill Y, mill Z, mill X) + t. Only a cyclic permutation of axes, so still right-handed
+- In koma and previz, the mill is treated as rotated to this orientation and placed offset by t, and all coordinates are held in world. Only when exporting G-code are they converted back to mill coordinates (done in the CAM coordinate system setup)
+- t is found in step 3 of §12
+
+### 3.1 Box Rig (self-built 6-axis motion control rig)
+
+The camera hangs and moves inside a 1500mm cube.
+
+- Axis layout is "H"-shaped: a 1500mm bridge spans two rails. The bridge moves in X, the carriage moves along the bridge in Z. The vertical axis (Y) extends down from the carriage, with a pan/tilt/roll head at its end, then the camera
+- Camera: Sigma fp
+- Vertical axis (Y) stroke: ~1250mm
+- **The hanging vertical axis has low stiffness and shakes easily**. Especially gantry (X) acceleration/deceleration swings the camera at the tip
+  - Set FluidNC `acceleration_mm_per_sec2` quite low (especially X)
+  - FluidNC acceleration should be trapezoidal with no S-curve (jerk limit), so lowering acceleration is about all that helps
+  - After a move, wait for the shake to settle before shooting (§2)
+- Frame: V-Slot 2040 × 1500mm
+
+**Drive and steps_per_mm (1/8 step = 1600 steps/rev)**
+
+| Axis | Mechanism | steps_per_mm |
 |---|---|---|
-| X | NEMA23、GT2 30T プーリー、閉ループ GT2 ベルトでガントリーを引く（X1/X2 の2モーター、squaring） | 26.667 |
-| Z | GT2 20T、V-Slot 片側に沿わせたベルト（ループではない）、モーターがガントリーに乗る | 40 |
-| Y | SFU1204 ボールねじ（φ12、リード4、L=1200mm）。上でホーミングし、可動域は負方向 | 400 |
-| A/B/C | 回転軸、単位は度。モーター 18T → 96T ギア（比 5.333）。ヘリンボーンギア（PLA-CF） | 23.704 steps/° |
+| X | NEMA23, GT2 30T pulley, closed-loop GT2 belt pulls the gantry (2 motors X1/X2, squaring) | 26.667 |
+| Z | GT2 20T, belt laid along one side of the V-Slot (not a loop), motor rides on the gantry | 40 |
+| Y | SFU1204 ball screw (φ12, lead 4, L=1200mm). Homes at the top, travel is in the negative direction | 400 |
+| A/B/C | Rotary axes, unit is degrees. Motor 18T → 96T gear (ratio 5.333). Herringbone gears (PLA-CF) | 23.704 steps/° |
 
-- 縦軸（Y）は非励磁ブレーキ付きモーター（24V）。ブレーキは FluidNC の stepper enable で制御し `idle_ms: 255`
-- マイクロステップは全軸 1/8。細かくしないのは速度とトルクの余裕を優先したため
-- 回転軸は連続回転があり得るので `hard_limits: false`。ホーミングは光学スロットセンサ
+- The vertical axis (Y) is a motor with a power-off brake (24V). The brake is controlled by FluidNC's stepper enable, with `idle_ms: 255`
+- Microstepping is 1/8 on all axes. Not finer because speed and torque margin were prioritized
+- Rotary axes may rotate continuously, so `hard_limits: false`. Homing uses optical slot sensors
 
-**コントローラ**
+**Controller**
 
-- PiBot FluidNC ESP32 GRBL CNC Controller **V4.96 Pro**（当初の V5.88 Ultra はリミット端子まわりの短絡で故障、Pro に切り替え）
-- FluidNC 必須（grblHAL の web builder は4軸まで）
-- エンジンは `I2S_STREAM`
-- 自作基板
-  - `cnctmc-breakout`: PiBot → LAN（RJ45）への分配。1モーター1ポート。pin 1=Vio、2–4=モーター信号、5–7=GND、8=LIM。C チャンネルの STEP/DIR/EN は SN74HCT125N でバッファ
-  - `cnctmc-mounter`: モーター1個ぶんのドライバ基板（TMC2208、縦軸（Y）のみ TMC2209 の standalone StepStick モード）
-- X1 は PiBot オンボードソケット直結、X2 以降は breakout → mounter
+- PiBot FluidNC ESP32 GRBL CNC Controller **V4.96 Pro** (the original V5.88 Ultra failed from a short around the limit terminals; switched to Pro)
+- FluidNC required (grblHAL's web builder goes up to 4 axes)
+- Engine is `I2S_STREAM`
+- Self-made boards
+  - `cnctmc-breakout`: distribution from PiBot → LAN (RJ45). One port per motor. pin 1=Vio, 2–4=motor signals, 5–7=GND, 8=LIM. The C channel's STEP/DIR/EN are buffered by an SN74HCT125N
+  - `cnctmc-mounter`: driver board for one motor (TMC2208; only the vertical axis (Y) uses a TMC2209 in standalone StepStick mode)
+- X1 connects directly to the PiBot onboard socket; X2 onward go breakout → mounter
 
-**PiBot のソケットと実機の軸（工場設定のスロットを付け替え）**
+**PiBot sockets and the real hardware's axes (factory slot assignments rearranged)**
 
-左の列は PiBot のソケット名。FluidNC の軸名は 3.0 のとおり X/Y/Z/A/B/C を world に合わせて付ける。
+The left column is the PiBot socket name. FluidNC axis names X/Y/Z/A/B/C are assigned to match world, as in 3.0.
 
-| PiBot ソケット | 実機の軸 | リミット |
+| PiBot socket | Real hardware axis | Limit |
 |---|---|---|
-| X | X1（motor0） | gpio.33（両端の N.C. スイッチを直列） |
-| Y | X2（motor1、squaring） | gpio.32（+端のみ） |
-| Z | Z（キャリッジ） | gpio.35 |
-| A | Y（縦軸） | gpio.34 |
-| B | A（ティルト） | gpio.39 |
-| C | B（パン） | gpio.36 |
-| （7軸目） | C（ロール） | 空き Y/Z/A ソケットの MS3 I2SO 線（STEP i2so.6 / DIR i2so.11 / EN i2so.14）、リミット gpio.2 |
+| X | X1 (motor0) | gpio.33 (N.C. switches at both ends in series) |
+| Y | X2 (motor1, squaring) | gpio.32 (+ end only) |
+| Z | Z (carriage) | gpio.35 |
+| A | Y (vertical axis) | gpio.34 |
+| B | A (tilt) | gpio.39 |
+| C | B (pan) | gpio.36 |
+| (7th axis) | C (roll) | MS3 I2SO lines of the spare Y/Z/A sockets (STEP i2so.6 / DIR i2so.11 / EN i2so.14), limit gpio.2 |
 
-- X は + 方向にホーミング、`mpos_mm: 1000`。X1/X2 とも `limit_pos_pin`
-- 他軸の N.C. スイッチは `limit_all_pin`。極性（`:low`）は配線後に `Pn:` を見てピンごとに決める
+- X homes in the + direction, `mpos_mm: 1000`. Both X1/X2 use `limit_pos_pin`
+- N.C. switches on the other axes use `limit_all_pin`. Polarity (`:low`) is decided per pin by looking at `Pn:` after wiring
 
-### 3.2 フライス盤（オリジナルマインド KitMill AST200、協賛貸与）
+### 3.2 Mill (Originalmind KitMill AST200, on loan as sponsorship)
 
-- テーブル: X 425.8mm × Y 134mm、T溝幅 11mm、ピッチ 65mm、M8 T溝ナット
-- モーター: NU2M-056NS（ユニポーラ6線、2A/相、バイポーラ直列で ~1.0A RMS）。内蔵 24V/300W 電源
-- コントローラ: PiBot FluidNC ESP32 GRBL CNC Controller V4.96 Pro（Box Rig とは別個体）、オンボード TMC2209
-  - **切削時は SpreadCycle 必須**（StealthChop は負荷で脱調する）
-- スピンドル: ブラシ付き DC 24V/100W。Pololu G2 High-Power Motor Driver 24v13 で駆動
-- 集塵: PiBot の MOSFET 出力 → 集塵機キットの J7 フォトカプラ入力。FluidNC の coolant 出力（M8/M9）か user output（M62/M63）に割り当て、切削の G-code の中で on/off する。撮影シーケンスでは扱わない
-- ワーク固定: ミスミ TAKPS8 偏心クランプを使った自作バイス
-- コレット: Φ4/6/8（最大 Φ8）
-- 被写体: ブロック（目安 60mm 高、揃えなくてよい）。材料は固定しない（スタイロフォーム、レジン、蝋、アルミ、木など。異素材の積層に限らない）。ブロックの継ぎ足しは 7章
-- エンドミルは荒削りに安価な超硬アップカット、仕上げに国産ボールエンドミル
+- Table: X 425.8mm × Y 134mm, T-slot width 11mm, pitch 65mm, M8 T-slot nuts
+- Motors: NU2M-056NS (unipolar 6-wire, 2A/phase, ~1.0A RMS in bipolar series). Built-in 24V/300W supply
+- Controller: PiBot FluidNC ESP32 GRBL CNC Controller V4.96 Pro (a separate unit from the Box Rig's), onboard TMC2209
+  - **SpreadCycle required when cutting** (StealthChop loses steps under load)
+- Spindle: brushed DC 24V/100W. Driven by a Pololu G2 High-Power Motor Driver 24v13
+- Dust collection: PiBot MOSFET output → the dust collector kit's J7 optocoupler input. Assigned to FluidNC's coolant output (M8/M9) or user output (M62/M63), turned on/off inside the cutting G-code. Not handled by the shot sequence
+- Workholding: self-made vise using Misumi TAKPS8 eccentric clamps
+- Collets: Φ4/6/8 (max Φ8)
+- Subject: blocks (roughly 60mm tall, need not be uniform). Material is not fixed (styrofoam, resin, wax, aluminum, wood, etc. Not limited to laminations of different materials). Appending blocks is §7
+- End mills: cheap carbide upcut for roughing, Japanese-made ball end mills for finishing
 
-### 3.3 LED 照明（Box Rig の周囲4面）
+### 3.3 LED lighting (4 faces around the Box Rig)
 
-- WS2815（DC12V、RGB、30 LEDs/m）。1400mm に切り、ジグザグ配置、1データラインあたり最大10本
-- 8データライン（各面2本: L1/L2/B1/B2/R1/R2/F1/F2）
-- 自作基板
-  - `ws-fanout`: ESP32（NodeMCU ESP-32S）で8ライン出力。レベルシフタ SN74HCT32N、直列 330Ω。GPIO16/17/18/19/21/22/23/25 → L1/L2/B1/B2/R1/R2/F1/F2
-  - `ws-uturn`: テープの折り返しと 12V 注入
-- ファームウェア: PlatformIO/Arduino、FastLED RMT 8ch
-- **koma との通信**: フレームワーク非依存の TypeScript WebSerial 送信モジュールを koma から import する
-  - 独自バイナリプロトコル（`LINE` 部分更新 / `SHOW` ラッチ＋出力後 ACK / `FILL` / `INFO` / `SET`）。Adalight は使わない
-  - 921600 bps、CP2102 経由。全画面更新で ~9–10fps（コマ撮りには十分）
-  - 帯域が足りなくなったら ESP32-S3 か Wi‑Fi ブリッジに移行
-- ESP32 と LED の 12V 電源は GND 共通
+- WS2815 (DC12V, RGB, 30 LEDs/m). Cut to 1400mm, zigzag layout, up to 10 strips per data line
+- 8 data lines (2 per face: L1/L2/B1/B2/R1/R2/F1/F2)
+- Self-made boards
+  - `ws-fanout`: 8-line output from an ESP32 (NodeMCU ESP-32S). Level shifter SN74HCT32N, series 330Ω. GPIO16/17/18/19/21/22/23/25 → L1/L2/B1/B2/R1/R2/F1/F2
+  - `ws-uturn`: strip turnaround and 12V injection
+- Firmware: PlatformIO/Arduino, FastLED RMT 8ch
+- **Communication with koma**: koma imports a framework-independent TypeScript WebSerial sender module
+  - Custom binary protocol (`LINE` partial update / `SHOW` latch + ACK after output / `FILL` / `INFO` / `SET`). Adalight is not used
+  - 921600 bps, via CP2102. ~9–10fps for full-wall updates (enough for stop motion)
+  - If bandwidth runs short, move to an ESP32-S3 or a Wi‑Fi bridge
+- The ESP32 and the LED 12V supply share GND
 
-### 3.4 電源
+### 3.4 Power
 
-- LED: 12V（Cosel PLA600F-12 + 300W）
-- モーター: 24V 系統を別に。PiBot（X1）、X2、Y/Z/A/B/C の幹線をキャリッジで分岐
-- LED 用 ESP32 と FluidNC は別基板
+- LED: 12V (Cosel PLA600F-12 + 300W)
+- Motors: a separate 24V system. Trunk lines for PiBot (X1), X2, Y/Z/A/B/C branch at the carriage
+- The LED ESP32 and FluidNC are separate boards
 
-### 3.5 PC との接続
+### 3.5 Connection to the PC
 
-- 2台の FluidNC、LED の ESP32 はすべて **WebSerial** でつなぐ。カメラは WebUSB（Tethr）
-- 1台の PC の、撮影 UI の1つのタブがすべての機器を掴む（WebSerial も WebUSB も、1つのポートは1つのタブしか開けない）
-- 2台の PiBot は同じ USB シリアル変換チップなので、USB の VID/PID では見分けられない。ポートを開いたあと FluidNC に問い合わせて（`$I` のビルド情報や、config の `name:` など）どちらの機械かを判定する。config の `name:` を機械ごとに変えておく
-- 許可済みのポートは `navigator.serial.getPorts()` で取れるので、リロードや再起動のあとも選び直さずに再接続できる
-- G-code は1行送って `ok` を待つ方式で流す（FluidNC の受信バッファを溢れさせない）。状態は `?` のリアルタイムコマンドで定期的に取る
-- config.yaml のアップロードは、これまでどおり FluidNC の WebUI で行う（4章。シリアルの XModem は化ける）
-
----
-
-## 4. 既知の落とし穴
-
-### FluidNC（v3.9.9）
-
-- YAML で値の後ろのインラインコメントは parse エラー（行頭 `#` は可）
-- I2S エンジン（STREAM / STATIC）では step ピンは全て I2SO。gpio の step ピンは拒否される
-- 工場 YAML の `i2so:` セクションは必須。無いと起動時に panic
-- 未接続の PiBot リミット入力は浮いているので、スイッチ無しの `Pn:` は当てにならない
-- どれかの軸のリミットが入力ありと読まれていると、ホーミングは全部 `ALARM:12`（Ambiguous limit switch touching）で拒否される。未配線の軸は `NO_PIN` にしておく
-- シリアルの XModem での config 転送はランダムにバイトが化ける（`Key cycl` のような謎エラーになる）。config.yaml は WebUI のファイルマネージャでアップし、再起動前に読み戻して確認する
-
-### ハード由来
-
-- cnctmc-breakout の Vio ポリスイッチ（0.5A）は、TMC2208 を逆挿しすると飛んで抵抗が戻らなくなった（Vio が ~3V まで落ちる）。1.1A hold に交換。逆挿しした TMC2208 は廃棄
-- cnctmc-mounter v2.1: `ENABLE_HALL` のはんだブリッジを閉じないと G が GND に落ちない（浮く）。`LIM2` はホールIC の GND 戻り側にあり信号経路ではない
+- The 2 FluidNC units and the LED ESP32 all connect by **WebSerial**. The camera is WebUSB (Tethr)
+- One tab of the shooting UI on one PC holds all devices (for both WebSerial and WebUSB, one port can be opened by only one tab)
+- The 2 PiBots use the same USB-serial chip, so they cannot be told apart by USB VID/PID. After opening the port, query FluidNC (`$I` build info, the config's `name:`, etc.) to determine which machine it is. Set a different config `name:` per machine
+- Permitted ports are available from `navigator.serial.getPorts()`, so after a reload or restart it can reconnect without picking again
+- G-code is streamed by sending one line and waiting for `ok` (so FluidNC's receive buffer does not overflow). State is fetched periodically with the `?` realtime command
+- Uploading config.yaml is done in FluidNC's WebUI as before (§4. XModem over serial corrupts data)
 
 ---
 
-## 5. `main` ブランチとの関係
+## 4. Known pitfalls
 
-- ライセンスは koma と同じ GPL-3.0
-- 作品用の変更は `addsub` ブランチで行う。`main` は汎用の koma のまま保つ
-- 作品固有でないもの（Tethr の修正、汎用UI、WebSerial や FluidNC の汎用通信層、14章のレイヤーと保存構造など）は、あとで `main` に取り込める単位でコミットを分ける。作品固有の変更と同じコミットに混ぜない
-- 作品固有のもの（撮影シーケンス、軸割り当て、LED のレイアウト、previz からのパス読み込み、15章の展示画面）は `addsub` ブランチに閉じる
-- 展示後、このシステム（ソフトのパッケージとソース、リグの設計データ）は作品の一部として美術館への収蔵を相談している。作者が同一性を保証したバージョンを固定できるよう、`addsub` ブランチにタグやリリースを切れる状態を保つ
+### FluidNC (v3.9.9)
 
----
+- In YAML, an inline comment after a value is a parse error (`#` at line start is fine)
+- With the I2S engine (STREAM / STATIC) all step pins are I2SO. gpio step pins are rejected
+- The `i2so:` section of the factory YAML is required. Without it, panic at boot
+- Unconnected PiBot limit inputs float, so `Pn:` without a switch is unreliable
+- If any axis's limit reads as active, all homing is rejected with `ALARM:12` (Ambiguous limit switch touching). Set unwired axes to `NO_PIN`
+- Config transfer by XModem over serial corrupts bytes at random (giving cryptic errors like `Key cycl`). Upload config.yaml with the WebUI file manager, and read it back to check before restarting
 
-## 6. 未決事項
+### Hardware-related
 
-- Houdini が `previz/` に書き出すファイルの具体的な形式（13.1）
-- 異常時の扱い（脱調検知、撮影失敗、LED の ACK タイムアウト）と、作者不在時に助っ人が復帰させる手順
-- park frame とフィデューシャルマーカーを使った位置ずれの検出・補正をどこまでソフトに持たせるか
-
----
-
-## 7. ブロックの継ぎ足し
-
-- フライス盤の切削高さは 100mm が限度なので、盤上には常に2段までしか載せない
-- ブロックの高さは揃えなくてよい（目安 60mm）。座標に効くのはブロックの枚数ではなく、A の下に継ぎ足したブロックの **高さの合計 = film lift（mm）** だけ。LED の段ずらしも展開図からのサンプル位置を lift ぶんずらして表すので（8章）、LED のピッチ（33.3mm）と揃える必要も、整数粒である必要もない
-- 次のブロックを載せられるのは、上段の残り + 次のブロックの高さ ≤ 100 になってから。交換のしきい値は運用で決める（目安 20〜40mm）
-
-### 7.1 座標系
-
-- **film 座標**: world と同じ向き（Y-up）で、最初のブロック A の底面の角を原点にする。切削が進むと、作業面は film 座標の中を **下へ** 下がっていく
-- 2つ目のブロック B は A の下（Y = −h_B〜0）。以降も順に下へ積む
-- **world Y = film Y + filmLift + film 原点の高さ**。`filmLift` は A の下に継ぎ足したブロックの高さの合計（mm）で、`project.addsub.filmLift` に持つ。盤上から見ると、段を足すたびに film の世界がそのブロックの高さぶん持ち上がる。カメラと LED が world 座標で上がっていくのはこのため
-- LED は filmLift ぶんずらす（8章）
-- 切削パスも film 座標で持つ
-  - CAM は Fusion 360。書き出した G-code には手を入れない
-  - Fusion のセットアップの WCS 原点を film 座標の原点（ブロック A の底面の角）に置き、軸の向きはフライス盤に合わせる（3.0 の対応）。G-code は WCS 基準の座標と `G54` の選択だけを含む
-  - koma は各コマの G-code を流す前に、別のコマンドとして `G10 L2 P1 X.. Y.. Z..` を送り、G54 の原点を「film 原点がいまフライス盤のどこにあるか」に合わせる（**Cut パネルの「Set G54」がオンのときだけ**。既定はオフ、実装メモ「cut が G54 を上書きする件」参照）。段を継ぎ足すと、この Z が filmLift ぶん上がる
-  - そのため、継ぎ足しても G-code を書き出し直す必要はない
-  - Fusion のポストプロセッサが `G10` などで原点を書き換えないことは確認しておく
-
-### 7.2 交換手順
-
-1. 上段の残りが 20mm 未満になったら止める
-2. 次のブロックの完全体だけを盤上に載せる
-3. **再演パス**: 既存の全コマを、記録済みのカメラ姿勢・露出・LED で、filmLift の差分だけ持ち上げて自動で撮り直す
-4. 上段の残りを接ぐ
-5. 続きのコマから再開する（カメラは継ぎ足したブロックの高さぶん上から）
-
-### 7.3 koma 側でやること
-
-- 再演パスは 1ブロック = 1レイヤーとして持つ（14章の「再撮影」レイヤー）
-- filmLift の更新は「Append Block…」（高さを入力して足す）か、millOffset 校正済みの状態で工具先端を接合面（= 今の film 原点）に当てて実測する照準ボタン。実測のほうが接着層や寸法誤差を吸収できる
-- 再演パスの所要時間を見積もる
-- Box Rig の縦軸（Y）のストロークの範囲で何段まで行けるか確認する
-- 途中で止まったときに再開できるよう、進行状況を project に残す
+- The Vio polyswitch (0.5A) on cnctmc-breakout tripped when a TMC2208 was inserted backwards and its resistance never recovered (Vio drops to ~3V). Replaced with 1.1A hold. The backwards-inserted TMC2208 was discarded
+- cnctmc-mounter v2.1: unless the `ENABLE_HALL` solder bridge is closed, G does not go to GND (it floats). `LIM2` is on the hall IC's GND return side and is not a signal path
 
 ---
 
-## 8. LED ライティングの記録と再現
+## 5. Relationship to the `main` branch
 
-**（2026-10-02）展開図の画像で照明を指定する機能は koma から削除した**（実装メモ「LED の画像指定を削除」）。照明は faces / Houdini live / 手動 fill で出し、ショットごとに送出した全粒の RGB を記録する。以下は当初の構想の記録。
-
-- 各コマの LED は **4面の展開図の画像** で持つ。これがそのコマのライティングの元データ
-- 画像は film 座標で描く。段ずらし（7章）のぶん、物理的な LED の範囲より下に長くしておく（余白は予定する filmLift の最大値）
-- 実機に送るときは、画像を縦に filmLift ぶんずらして、各粒の位置の色を拾う
-  - 粒の位置はピクセルの中心と揃わないので、程よく補間する（バイリニア、または LED のピッチ程度の範囲の平均）
-  - ブロックの高さと LED のピッチ（33.3mm）は揃っていないが、補間で拾うので問題ない
-- **配置マップ**: 各粒の展開図上の座標（面、水平位置、film Y）を ws-fanout のライン順に並べた表。テープ 1400mm、100mm 間隔のジグザグ、33.3mm ピッチ、折り返し位置から生成する
-- 送った RGB は画像・配置マップ・filmLift から再計算できるので、保存するのは画像と、配置マップのバージョンだけでよい
-  - （2026-10-01 変更）画像の無い照明（faces / Houdini live / 手動 fill）でも撮るので、撮影時に送出した全粒の RGB もショットごとに記録する（実装メモ「ショットの LED 記録」）
-- AE のコンポジションは4面の展開図として作り、コマごとの画像として書き出す
-
-### 8.1 AE からのリアルタイムプレビュー（候補）
-
-1. Syphon → 仮想カメラ → `getUserMedia`。手軽だが、圧縮と色変換を通る
-2. aux-manager で Syphon を受けて WebSocket で流す。ネイティブモジュールが要る
-3. LED 用の連番を書き出す（非リアルタイム）
-
-プレビューは 1、本番はコマ番号で決まる連番（3）が確実。AE のビューアを Syphon に出す方法（プラグインか画面キャプチャか）は未確認。
+- License is GPL-3.0, same as koma
+- Changes for the artwork are made on the `addsub` branch. `main` stays general-purpose koma
+- Things not specific to the artwork (Tethr fixes, generic UI, generic WebSerial and FluidNC communication layers, the layers and storage structure of §14, etc.) are split into commits in units that can later be brought into `main`. Do not mix them into the same commit as artwork-specific changes
+- Artwork-specific things (the shot sequence, axis assignment, LED layout, loading paths from previz, the exhibit screens of §15) stay within the `addsub` branch
+- After the exhibition, acquisition of this system (software package and source, rig design data) by the museum as part of the work is under discussion. Keep the `addsub` branch in a state where tags and releases can be cut, so that a version whose identity the artist guarantees can be fixed
 
 ---
 
-## 9. ライブビューのキャスト
+## 6. Open issues
 
-館内 LAN の中で、ライブビューを別の端末に映す（館外は後回し）。
-
-- webcam / UVC は `getUserMedia` の MediaStream をそのまま使える
-- PTP 直結の fp は、JPEG を canvas に描いて `canvas.captureStream()` にする
-  - 描画はフレームが届いたときに行う（rAF は裏タブで止まる）
-  - PTP バスの負荷は増えない
-- WebRTC: `addTrack`、`degradationPreference: 'maintain-resolution'` と `maxBitrate` を指定
-- シグナリングは aux-manager に WebSocket を足す。LAN 内なら host candidate だけで足り、STUN/TURN は要らない
-- ビューアは `<video>` だけの静的ページ
-
-**代替**: JPEG を WebSocket で中継して `<img>` を差し替える。再エンコードがなく実装も短いので、LAN 内ならこちらのほうが扱いやすい。
-
-館外から見る場合は TURN が必須で、ライブビューに加えて最新のコマと状態も送る。
+- The concrete format of the files Houdini writes to `previz/` (13.1)
+- Fault handling (lost-step detection, capture failure, LED ACK timeout), and the procedure for a helper to recover while the artist is away
+- How much of the detection/correction of positional offset using the park frame and fiducial markers the software should take on
 
 ---
 
-## 10. カメラ雲台と投影中心
+## 7. Appending blocks
 
-- 電動雲台は縦軸（Y）の先端に **逆さ** に取り付ける。FluidNC の A/B/C = rx/ry/rz = ティルト/パン/ロール
-- カメラの XY は回転軸と揃っている。光軸方向に、投影中心（入射瞳）が回転中心から距離 d ずれている（Houdini のカメラと同じく、カメラは −Z を向く）
-- 構造は一般的な3軸ジンバルを逆さにしたもの。外側（縦軸に近い側）から順に:
-  1. **パン**（B）: 鉛直軸まわり（Y 軸）
-  2. L字のアームが降りて **ロール**（C）: 光軸まわり（Z 軸）
-  3. 前に突き出した両腕の間の **ティルト**（A）: X 軸まわり
-- よって R = R_pan · R_roll · R_tilt（外側から内側へ掛ける）
-- Houdini の回転順序（固定軸で先に適用される順）でいうと `xzy`。previz のカメラをこの回転順序にしておけば、チャンネルの値が雲台の角度にそのまま対応する
-- ジンバルロックはロール ±90° で起きる。ロールは小さく使うので実用上は問題ない
-- 各軸の回転の符号が Houdini と一致しているか（逆さ取り付けで反転していないか）は実機で確認する
+- The mill's cutting height is limited to 100mm, so at most 2 tiers are ever on the table
+- Block heights need not be uniform (roughly 60mm). What matters for coordinates is not the number of blocks but only the **total height = film lift (mm)** of the blocks appended below A. The LED tier shift is also expressed by shifting the sample position from the unfolded image by the lift (§8), so it need not align with the LED pitch (33.3mm) or be a whole number of pixels
+- The next block can be loaded once the remainder of the upper tier + the next block's height ≤ 100. The swap threshold is decided in operation (roughly 20–40mm)
 
-### 10.1 逆運動学
+### 7.1 Coordinate system
 
-- o = (0, 0, −d)（カメラ座標での投影中心のずれ。d > 0 なら回転中心より前）
-- 回転中心 c = p − R · o（p は previz の投影中心、R はカメラの姿勢）
-- Box Rig の XYZ = c + (0, filmLift, 0) + 機械オフセット（12章の手順3で求める）
+- **film coordinates**: same orientation as world (Y-up), with the origin at a bottom corner of the first block A. As cutting progresses, the working surface moves **down** within film coordinates
+- The second block B is below A (Y = −h_B to 0). Later ones are stacked downward in order
+- **world Y = film Y + filmLift + height of the film origin**. `filmLift` is the total height (mm) of the blocks appended below A, held in `project.addsub.filmLift`. Seen from the table, each added tier lifts the film world by that block's height. This is why the camera and LEDs rise in world coordinates
+- LEDs are shifted by filmLift (§8)
+- Cutting paths are also held in film coordinates
+  - CAM is Fusion 360. The exported G-code is not edited
+  - The WCS origin of the Fusion setup is placed at the film coordinate origin (bottom corner of block A), with axis directions matching the mill (the mapping in 3.0). The G-code contains only WCS-relative coordinates and the `G54` selection
+  - Before streaming each frame's G-code, koma sends `G10 L2 P1 X.. Y.. Z..` as a separate command, setting the G54 origin to "where the film origin currently is on the mill" (**only when "Set G54" in the Cut panel is on**. Off by default; see implementation note "cut overwriting G54"). When a tier is appended, this Z rises by filmLift
+  - So the G-code does not need re-exporting after appending
+  - Confirm that the Fusion post processor does not rewrite the origin with `G10` or the like
 
-o と機械オフセットの求め方は 12章。同じキューブは park frame の位置ずれ検出にも使える。解析は OpenCV.js などでブラウザ内で完結させる。
+### 7.2 Swap procedure
+
+1. Stop when the remainder of the upper tier is under 20mm
+2. Put only the whole next block on the table
+3. **Replay pass**: automatically reshoot all existing frames with the recorded camera pose, exposure and LEDs, lifted by the filmLift difference
+4. Join the remainder of the upper tier on top
+5. Resume from the next frame (the camera is higher by the appended block's height)
+
+### 7.3 What koma has to do
+
+- A replay pass is held as 1 block = 1 layer (the "reshoot" layer of §14)
+- filmLift is updated by "Append Block…" (enter a height and add it), or by an aim button that measures it by touching the tool tip to the joint surface (= the current film origin) with millOffset calibrated. Measuring absorbs the glue layer and dimensional error better
+- Estimate the time a replay pass takes
+- Check how many tiers are possible within the stroke of the Box Rig's vertical axis (Y)
+- Leave progress in the project so it can resume when stopped midway
+
+---
+
+## 8. Recording and reproducing LED lighting
+
+**(2026-10-02) The feature of specifying lighting by an unfolded image was removed from koma** (implementation note "Removed LED image specification"). Lighting is output by faces / Houdini live / manual fill, and the RGB of every pixel sent is recorded per shot. Below is a record of the original concept.
+
+- Each frame's LEDs are held as **an unfolded image of the 4 faces**. This is the source data for that frame's lighting
+- The image is drawn in film coordinates. For the tier shift (§7) it is made longer downward than the physical LED range (the margin is the planned maximum filmLift)
+- When sending to the real hardware, the image is shifted vertically by filmLift and the color at each pixel's position is picked
+  - Pixel (LED) positions do not align with image pixel centers, so interpolate moderately (bilinear, or an average over an area about the LED pitch)
+  - Block height and the LED pitch (33.3mm) do not align, but since colors are picked by interpolation this is not a problem
+- **Placement map**: a table of each pixel's coordinates on the unfolded image (face, horizontal position, film Y) in ws-fanout line order. Generated from: strip 1400mm, zigzag at 100mm spacing, 33.3mm pitch, turnaround positions
+- The RGB sent can be recomputed from the image, placement map and filmLift, so only the image and the placement map version need saving
+  - (changed 2026-10-01) Shots are also taken with lighting that has no image (faces / Houdini live / manual fill), so the RGB of every pixel sent at capture is also recorded per shot (implementation note "LED record of shots")
+- The AE composition is made as the 4-face unfolded image and exported as an image per frame
+
+### 8.1 Realtime preview from AE (candidates)
+
+1. Syphon → virtual camera → `getUserMedia`. Easy, but goes through compression and color conversion
+2. Receive Syphon in aux-manager and stream over WebSocket. Needs a native module
+3. Export an image sequence for the LEDs (non-realtime)
+
+1 for preview; for production, the sequence determined by frame number (3) is reliable. How to output the AE viewer to Syphon (plugin or screen capture) is unverified.
+
+---
+
+## 9. Casting the live view
+
+Show the live view on another device within the museum LAN (outside the museum is postponed).
+
+- For webcam / UVC, the `getUserMedia` MediaStream can be used as is
+- For the fp connected directly over PTP, draw the JPEG to a canvas and use `canvas.captureStream()`
+  - Draw when a frame arrives (rAF stops in background tabs)
+  - PTP bus load does not increase
+- WebRTC: `addTrack`, specify `degradationPreference: 'maintain-resolution'` and `maxBitrate`
+- For signaling, add a WebSocket to aux-manager. Within the LAN, host candidates alone suffice; no STUN/TURN needed
+- The viewer is a static page with just a `<video>`
+
+**Alternative**: relay JPEGs over WebSocket and swap an `<img>`. No re-encoding and a short implementation, so within the LAN this is easier to handle.
+
+Viewing from outside the museum requires TURN, and the latest frame and state are sent in addition to the live view.
+
+---
+
+## 10. Camera head and center of projection
+
+- The motorized head is mounted **upside down** at the end of the vertical axis (Y). FluidNC A/B/C = rx/ry/rz = tilt/pan/roll
+- The camera's XY is aligned with the rotation axes. Along the optical axis, the center of projection (entrance pupil) is offset from the center of rotation by distance d (the camera faces −Z, like a Houdini camera)
+- The structure is an ordinary 3-axis gimbal turned upside down. From the outside (the side near the vertical axis) in order:
+  1. **Pan** (B): about the vertical axis (Y axis)
+  2. An L-shaped arm comes down to **roll** (C): about the optical axis (Z axis)
+  3. **Tilt** (A) between two arms projecting forward: about the X axis
+- So R = R_pan · R_roll · R_tilt (multiplied from outside to inside)
+- In terms of Houdini's rotation order (the order applied first, on fixed axes) this is `xzy`. If the previz camera uses this rotation order, the channel values correspond directly to the head angles
+- Gimbal lock occurs at roll ±90°. Roll is used only in small amounts, so no practical problem
+- Whether each axis's rotation sign matches Houdini (not flipped by the upside-down mounting) is to be checked on the real hardware
+
+### 10.1 Inverse kinematics
+
+- o = (0, 0, −d) (offset of the center of projection in camera coordinates. d > 0 means in front of the center of rotation)
+- Center of rotation c = p − R · o (p is the previz center of projection, R is the camera's orientation)
+- Box Rig XYZ = c + (0, filmLift, 0) + machine offset (found in step 3 of §12)
+
+How to find o and the machine offset is in §12. The same cube can also be used for detecting park frame positional offset. Analysis is done entirely in the browser with OpenCV.js or similar.
 
 ---
 
 ## 11. UI
 
-- 独自のUIやスタイルは作らない。Tweeq のコンポーネントと全体のスタイルに極力合わせる。足りない部品は Tweeq 側に足す（`main` に戻せる形で）
+- Do not make custom UI or styles. Match Tweeq's components and overall style as far as possible. Missing parts are added on the Tweeq side (in a form that can go back to `main`)
 
-### 11.1 全体の方向
+### 11.1 Overall direction
 
-- `main` の Vive Tracker（libsurvive / aux-manager）まわりの表示を、2台の CNC のジョグと 3D プレビューに置き換える
-- 3D ビュー
-  - フライス盤のヘッド（主軸）の現在位置
-  - カメラの現在の姿勢と、撮影済みコマのカメラ位置の軌跡
-- 右ペイン: 各 CNC のステータス（FluidNC の状態、座標、アラーム）と、一般的なジョグ
-  - フライス盤: 3軸（X/Y/Z）
-  - Box Rig: 6軸（X/Y/Z + カメラ回転 A/B/C）
+- Replace `main`'s display around the Vive Tracker (libsurvive / aux-manager) with jogging for the 2 CNCs and a 3D preview
+- 3D view
+  - Current position of the mill's head (spindle)
+  - Current camera pose, and the trail of camera positions of shot frames
+- Right pane: status of each CNC (FluidNC state, coordinates, alarms) and ordinary jogging
+  - Mill: 3 axes (X/Y/Z)
+  - Box Rig: 6 axes (X/Y/Z + camera rotation A/B/C)
 
-### 11.2 3D ビュー上のジョグ
+### 11.2 Jogging in the 3D view
 
-- 対象（ヘッド / カメラ）から6方向に立体の矢印を出し、クリックまたはドラッグで移動させる
-- 矢印はビューの視点に合わせて回転して描く（どの角度から見ても押せる向きにする）
-- カメラの回転
-  - A/B/C を軸ごとに直接回すこともできる
-  - 基本は **現在のビューを基準にしたパン・ティルト・ロール**。ビュー基準の回転は、目標の R を 10章の順序（パン → ロール → ティルト）で分解して A/B/C にする
-  - パン・ティルト・ロールの回転中心は、雲台の回転中心ではなく **投影中心（入射瞳）** にできるとよい。10章の o を使って XYZ を同時に補正すれば、画面が視差なく振れる
-
----
-
-## 12. キャリブレーション（ウィザード）
-
-10章で使う o と機械オフセットをここで求める。
-
-- ウィザードはコマンド（コマンドパレット）から起動する
-- リグの移動・撮影・解析まで koma が自動で進め、人がやるのはターゲットの設置と結果の確認だけにする
-
-### 12.1 ターゲット: 3Dプリントのキューブ
-
-- 一辺 60mm（ブロックと同じ）。2色の FDM 出力（白地に黒の丸の点格子、各面 4×4〜5×5）
-- ブロック用のバイスに咥える。バイスの固定側の面と底面が基準になるので、キューブの結果がそのままブロックの座標系で出る
-- バイスのジョーに隠れる下側には点を置かない
-- 点に ID は埋め込まない。リグの指令姿勢からキューブの模型を画面に投影し、最も近い点と対応づける
-- 面ごとに点の数か配置を少し変えて、指令姿勢が大きく狂ったときの面の取り違えを検出できるようにする
-- 出力の反りや寸法誤差があるので、面同士の位置関係は最初に全方位から撮って推定する（バンドル調整）
-
-### 12.2 初期値（スペックと CAD から）
-
-- レンズ: Sigma 105mm マクロ。Sigma fp は 35.9×23.9mm / 6000×4000px、画素ピッチ ~5.98µm → 無限遠で fx ≈ 17,500px
-- マクロは近接で実効焦点距離が大きく変わるので、上の値は初期値と検算にだけ使う
-- cx, cy は画像中心、歪みはほぼゼロから始める
-- d =（雲台の回転中心 → マウント面、CAD から）+（マウント面 → 入射瞳、実測）
-
-### 12.3 手順
-
-0. 準備: 本番と同じピント位置で MF 固定（以後ピントリングに触らない）、露出固定、絞り込んで被写界深度を稼ぐ。解析はフル解像度 JPG
-1. 内部パラメータ: キューブをいろいろな位置・角度で画面に入れて 20〜30枚 → fx, fy, cx, cy、歪み。再投影誤差 0.5px 以下が目安
-2. 投影中心のずれ o: XYZ 固定で rx / ry を7段階ずつ振る → 各画像の投影中心 C_i に円を当てはめる → 円の中心が回転中心、中心→C_i をカメラ座標に戻したものが o。rz も振って C_i がほぼ動かないことを確認
-3. Box Rig とフライス盤の位置合わせ: 回転固定で XYZ を 10〜20点 → 指令 XYZ と推定カメラ位置から剛体変換（Kabsch）。回転は 3.0 の置き方で決まっているので、求まるのはほぼ平行移動 t と、置いたときの小さな回転誤差。残差で steps_per_mm や直角度の狂いも見る
-4. 検証: 投影中心まわりに振って視差が出ないこと。previz の姿勢でレンダーをオニオンスキンで重ね、輪郭が合うこと
-
-- ボケた点は重心計算から外す
-- 推定値がスペック・CAD の初期値から大きく外れたら、取り違えか検出ミスを疑って止める
-- やり直し: 1・2 はレンズ交換・ピント変更時、3 は搬入後とリグ・フライス盤が動いたとき（会期中の定期チェックにも使う）
+- Show solid arrows in 6 directions from the target (head / camera); click or drag to move it
+- Arrows are drawn rotated to match the view's viewpoint (oriented so they can be pressed from any angle)
+- Camera rotation
+  - A/B/C can also be turned directly per axis
+  - The basic mode is **pan / tilt / roll relative to the current view**. View-relative rotation decomposes the target R in the §10 order (pan → roll → tilt) into A/B/C
+  - Ideally the pivot of pan / tilt / roll can be the **center of projection (entrance pupil)** rather than the head's center of rotation. Correcting XYZ at the same time using o from §10 makes the picture swing without parallax
 
 ---
 
-## 13. 1コマに紐づくデータと previz
+## 12. Calibration (wizard)
 
-各コマに以下を持たせる。
+o and the machine offset used in §10 are found here.
 
-- フライス盤の G-code（CAM で書き出した、そのコマで新しく削るぶん）
-- previz 画像（オニオンスキン・照合用）
-- カメラ姿勢（film 座標、7章）とカメラの設定（焦点距離など）
-- LED の展開図の画像（8章）
+- The wizard is launched from a command (command palette)
+- koma automatically proceeds through rig moves, capture and analysis; all a person does is place the target and check the result
 
-### 13.1 Houdini から koma の project に直接書き込む
+### 12.1 Target: a 3D-printed cube
 
-previz は Houdini で作る。上のデータは Houdini が koma の project フォルダに直接書き出す。
+- 60mm per side (same as the blocks). Two-color FDM print (grid of black round dots on white, 4×4 to 5×5 per face)
+- Held in the vise for blocks. The vise's fixed-side face and bottom face are the reference, so the cube's result comes out directly in the block's coordinate system
+- No dots on the lower part hidden by the vise jaws
+- No IDs are embedded in the dots. Project a model of the cube onto the image from the rig's commanded pose and match each to the nearest dot
+- Vary the dot count or arrangement slightly per face so that a face mix-up can be detected when the commanded pose is badly off
+- Because of print warp and dimensional error, the positional relationship between faces is estimated first by shooting from all directions (bundle adjustment)
 
-- Houdini が書くのは project の中の専用フォルダ（例: `previz/`）だけにする。koma の `project.json` には触らない。koma は `previz/` を読むだけにして、書き込む側を1つに絞る
-  - 例: `previz/frames.json`（コマごとのカメラ姿勢と設定）、`previz/led/0001.png`、`previz/gcode/0001.nc`、`previz/render/0001.jpg`
-- 書き出す前に既存の `previz/` をバックアップする（日時付きのフォルダにコピー）
-- 書きかけを koma に読ませないよう、一時ファイルに書いてから rename する
-- koma は `previz/` の変更を検知して読み直す（`FileSystemObserver`、なければポーリング。15.2 と同じ仕組み）
-- koma の project は OPFS と実フォルダのどちらにも置けるが、addsub では実フォルダの project を使う（Houdini、Dropbox から見えるように）
+### 12.2 Initial values (from specs and CAD)
 
-**焦点距離の向き**
+- Lens: Sigma 105mm macro. Sigma fp is 35.9×23.9mm / 6000×4000px, pixel pitch ~5.98µm → fx ≈ 17,500px at infinity
+- A macro lens's effective focal length changes greatly at close range, so the value above is used only as an initial value and for sanity checks
+- cx, cy start at the image center, distortion at nearly zero
+- d = (head's center of rotation → mount face, from CAD) + (mount face → entrance pupil, measured)
 
-レンズは 105mm の単焦点なので、焦点距離は Houdini から koma に指示する値ではない。逆に、12章で実測した内部パラメータ（fx, fy, cx, cy, 歪み）を koma が project に書き、Houdini のカメラをそれに合わせる。
+### 12.3 Procedure
 
-- 例: `calibration.json`（koma が書き、Houdini が読む）
+0. Preparation: lock MF at the same focus position as production (do not touch the focus ring afterwards), lock exposure, stop down to gain depth of field. Analysis uses full-resolution JPG
+1. Intrinsics: 20–30 shots with the cube in the picture at various positions and angles → fx, fy, cx, cy, distortion. Reprojection error of 0.5px or less is the guide
+2. Center-of-projection offset o: with XYZ fixed, swing rx / ry through 7 steps each → fit a circle to each image's center of projection C_i → the circle's center is the center of rotation, and center→C_i converted back to camera coordinates is o. Also swing rz and confirm C_i hardly moves
+3. Aligning the Box Rig and the mill: with rotation fixed, 10–20 XYZ points → rigid transform (Kabsch) from commanded XYZ and estimated camera positions. Rotation is determined by the placement in 3.0, so what is found is mostly the translation t and the small rotation error from placement. The residuals also show errors in steps_per_mm and squareness
+4. Verification: no parallax appears when swinging about the center of projection. Overlay a render at the previz pose by onion skin and the outlines match
 
-### 13.2 Houdini と koma のリアルタイム通信
-
-ファイルでの受け渡しとは別に、Houdini で編集しながら koma 側で確かめるための経路を持つ。
-
-- aux-manager の WebSocket（9章）を中継にして、Houdini（Python の WebSocket クライアント）と koma をつなぐ
-- 使い道の例
-  - Houdini のタイムラインのフレームに合わせて、koma のオニオンスキンや LED のプレビューを切り替える
-  - Houdini で動かしているカメラに Box Rig を追従させる
-- Box Rig の追従は実機が動くので、koma 側で明示的にオンにしたときだけにし、速度と可動範囲に制限をかける
-
-## 14. レイヤーと保存構造
-
-この章の内容は作品固有ではないので、`main` に取り込める形で作る。
-
-### 14.1 レイヤーに種類を持たせる
-
-これまでは 1, 2, 3 の連番だけだったが、用途を持たせる。
-
-- 本番
-- テストショット
-- 読み込み（previz やオニオンスキン用に、koma の外から持ち込んだ画像）
-- 再撮影（7章の再演パスもここに入る）
-
-### 14.2 保存フォルダ
-
-- （2026-10-16 実装）レイヤーごとにフォルダ: `<レイヤー名>/<プロジェクト名>_<レイヤー名>_0001.jpg` / `.lv.jpg` / `.dng`（同日夕方に番号だけの名前から変更、layout 3）、そのレイヤーの G-code は `<レイヤー名>/gcode/`、削除は `_trash/<レイヤー名>/`。フォルダ名はレイヤー名に追従し、名前の確定時にだけ移す。詳細は CLAUDE.md「アセット保存」の「レイヤーごとのフォルダ」
-- 既存プロジェクトの移行は `scripts/migrate-layer-folders.mjs`（koma を閉じて実行。rename のみ）か、koma のコマンド「Move Images into Layer Folders…」
-
-### 14.3 `_lv`（リサイズ画像）の扱い（将来）
-
-- `_lv` を画像ファイルとして project に保存するのをやめる
-- 撮影画像の雑なハッシュ（ファイルサイズ＋先頭数十KB など、超高速に計算できるもの）をキーに、リサイズ画像を OPFS などに永続化するキャッシュにする
-- キャッシュが消えても元画像から作り直せるので、project の中身は撮影画像とメタデータだけになる
+- Exclude blurred dots from the centroid calculation
+- If an estimate is far from the spec/CAD initial value, suspect a mix-up or detection error and stop
+- Redo: 1 and 2 when the lens is changed or focus is changed; 3 after load-in and whenever the rig or mill has moved (also used for periodic checks during the exhibition)
 
 ---
 
-## 15. 展示用の画面
+## 13. Data tied to one frame, and previz
 
-koma の別 URL として、会場のモニターに映す画面を用意する。
+Each frame holds the following.
 
-### 15.1 構成
+- Mill G-code (exported from CAM, the amount newly cut at that frame)
+- previz image (for onion skin and comparison)
+- Camera pose (film coordinates, §7) and camera settings (focal length etc.)
+- LED unfolded image (§8)
 
-- 送出機: Mac mini、モニター2面
-- 画面A: これまでに撮った映像をループ再生する。撮影初期はテストショットも含める
-- 画面B: 図面のような、再帰的に分割したグリッドのレイアウト。区画ごとに次を映す
-  - 画面Aで今出ているコマのメタデータ（撮影日時、何コマ目か、レイヤーの種類＝本番・テスト・再撮影など）
-  - いまフライス盤に送っている G-code（実行中の行がわかるように）
-  - Box Rig とフライス盤の 3D（11章の 3D ビューを表示専用で使う）
-  - 現在のカメラ入力（ライブビュー）
-  - devlog（https://baku89.com/assembling-anew）の QR コード
+### 13.1 Houdini writes directly into the koma project
 
-### 15.2 実装
+previz is made in Houdini. Houdini writes the data above directly into the koma project folder.
 
-- koma の別ルートとして作る
-- **撮影データの受け渡し**: （2026-09-27 に変更、実装メモ「koma-relay」参照）Mac mini 常駐の koma-relay へ撮影機の koma が表示用コピーを push し、展示画面はそれを HTTP で読む。以下の Dropbox + フォルダピッカー方式はフォールバックとして残る
-- （旧案）撮影機の koma プロジェクトフォルダを Dropbox などで Mac mini に同期し、展示画面から Chrome の File System Access API（`showDirectoryPicker()`）で直接読む
-  - 撮影側の koma は実フォルダの project を使う（13.1）
-  - フォルダのハンドルは IndexedDB に保存して、再起動後も開き直せるようにする。再起動のたびに許可を求められると毎朝の立ち上げが手間なので、Chrome の「毎回許可」（persistent permission）を使う
-  - Dropbox は「オフラインで使用可能」にしておく（オンラインのみのファイルは読めない）
-  - 同期の途中で書きかけのファイルを読むことがあるので、JSON の parse に失敗したら少し待って読み直す
-  - 変更の検知は `FileSystemObserver` が使えれば使い、なければ数秒おきにポーリングする
-  - リサイズ画像（14.3）は Mac mini 側の OPFS に作る
-- 画面Aのコマが変わったら、画面Bのメタデータもそのコマに合わせて切り替える
-- 再生には 14.3 のリサイズ画像キャッシュを使う。コマ数が数千になるので、先読みは再生位置の前後だけにする
-- グリッドは分割の木（縦横・比率・中身）としてデータで持ち、区画の中身を差し替えられるようにする
-- QR コードはブラウザ内で生成する
+- Houdini writes only to a dedicated folder inside the project (e.g. `previz/`). It does not touch koma's `project.json`. koma only reads `previz/`, keeping the writer to one side
+  - e.g. `previz/frames.json` (camera pose and settings per frame), `previz/led/0001.png`, `previz/gcode/0001.nc`, `previz/render/0001.jpg`
+- Back up the existing `previz/` before writing (copy to a date-stamped folder)
+- So koma does not read partial writes, write to a temp file then rename
+- koma detects changes to `previz/` and reloads (`FileSystemObserver`, otherwise polling. Same mechanism as 15.2)
+- A koma project can live in either OPFS or a real folder, but addsub uses a real-folder project (so it is visible from Houdini and Dropbox)
 
-**ライブビューと CNC の状態の受け渡し**
+**Direction of the focal length**
 
-撮影済みのコマは同期フォルダで足りるが、ライブビュー、送出中の G-code の行、Box Rig とフライス盤の現在位置はリアルタイムに要る。Dropbox の同期では遅いので、撮影機から 9章の WebSocket 中継で送る。WebUSB のカメラと WebSerial の機器は1つのタブしか掴めないので、展示画面はそれらに直接触らない。
+The lens is a 105mm prime, so focal length is not a value Houdini tells koma. Instead, koma writes the intrinsics measured in §12 (fx, fy, cx, cy, distortion) to the project, and the Houdini camera is matched to them.
 
-**2面への配置**
+- e.g. `calibration.json` (koma writes, Houdini reads)
 
-- Chrome の Window Management API（`getScreenDetails()`）で画面を列挙し、ウィンドウをそれぞれのモニターに置いて全画面にする
-- 初回だけ権限の許可が要る
+### 13.2 Realtime communication between Houdini and koma
 
-### 15.3 起動と常時表示
+Separately from the file hand-off, have a path for checking on the koma side while editing in Houdini.
 
-- 電源を入れるだけで展示画面まで立ち上がるようにする。Mac mini は「停電後に自動的に起動」をオンにし、ログイン項目で Chrome をキオスクモードで立ち上げ、展示画面を開く
-- 画面のスリープは Wake Lock API と macOS の設定の両方で止める
-- 3.5ヶ月同じ配置で映し続けるので、焼き付き対策に数分おきに全体を数px ずらす（特に OLED の場合）
+- Use aux-manager's WebSocket (§9) as a relay to connect Houdini (a Python WebSocket client) and koma
+- Example uses
+  - Switch koma's onion skin and LED preview to match the frame of Houdini's timeline
+  - Make the Box Rig follow the camera being moved in Houdini
+- Box Rig following moves the real hardware, so it happens only when explicitly turned on in koma, with limits on speed and travel range
 
-### 15.4 未決事項
+## 14. Layers and storage structure
 
-- テストショットをいつまで画面Aに含めるか（本番のコマ数で切り替えるか、手動か）
-- 画面Aの再生速度（本番どおり 18fps か）と、ループの範囲（全コマか、直近のみか）
+The content of this section is not specific to the artwork, so it is built in a form that can be brought into `main`.
+
+### 14.1 Giving layers a kind
+
+Until now they were just the sequence 1, 2, 3; give them a purpose.
+
+- Production
+- Test shot
+- Imported (images brought in from outside koma, for previz and onion skin)
+- Reshoot (the replay pass of §7 also goes here)
+
+### 14.2 Storage folders
+
+- (implemented 2026-10-16) A folder per layer: `<layer>/<project>_<layer>_0001.jpg` / `.lv.jpg` / `.dng` (changed from number-only names that same evening, layout 3), that layer's G-code in `<layer>/gcode/`, deletions in `_trash/<layer>/`. The folder name follows the layer name and is moved only when the name is confirmed. Details in CLAUDE.md "Asset storage", "Per-layer folders"
+- Migrating existing projects: `scripts/migrate-layer-folders.mjs` (run with koma closed. rename only) or koma's command "Move Images into Layer Folders…"
+
+### 14.3 Handling of `_lv` (resized images) (future)
+
+- Stop saving `_lv` in the project as image files
+- Make it a cache that persists resized images in OPFS or similar, keyed by a rough hash of the captured image (file size + the first few tens of KB, etc.; something computable extremely fast)
+- Even if the cache is lost it can be rebuilt from the originals, so the project contains only captured images and metadata
 
 ---
 
-## 実装メモ（as-built, 2026-09-24 初回コミット時点）
+## 15. Exhibit screens
 
-`addsub` ブランチの現状。仕様（上の章）との差分と、実機で確認が要る仮定を残す。
+Provide screens shown on the venue monitors, as a separate URL of koma.
 
-### filmLift（2026-09-28、k_base を廃止）
-- 旧 `kBase`（最下段ブロックの番号、lift = 60·kBase）は、ブロック高さが一定でないと成り立たないので **`project.addsub.filmLift`（mm）** に置き換えた。座標・LED・G54 原点・再演・recall はすべてこの mm 値だけを使う。ショットは `shot.filmLift` を記録（旧 `shot.kBase` は読み込み時 `migrateAddsubData` で 60·kBase に変換、`_trash` も含む）。
-- `project.addsub.blockHeight` は「次に足すブロックの高さ」の既定値（Append Block… の初期値、3D の表示用キューブ）。
-- exhibit の relay / project.json 読みは `filmLift` を見て、無ければ旧 `kBase` から換算する。
+### 15.1 Composition
 
-### コミットの分け方
-- `main` に戻せる汎用: `src/utils/fluidnc/`（WebSerial クライアント・status/`$I` パース・G-code ビルダ・vitest）、`src/utils/serialDiscovery.ts`、`src/stores/machine.ts`（`defineMachineStore` ファクトリ）、`src/components/MachinePanel.vue`、`TitleBarMachineConnection.vue`、project ストアの `directoryHandle` 公開と open 時の既定値 cloneDeep。
-- 作品固有（このブランチに閉じる）: `src/addsub/**`、`src/exhibit/**` + `exhibit.html`、`App.vue`/`TitleBar.vue` の組み込み、`dev_modules/ws-fanout` submodule、Tracker UI の撤去。
+- Playout machine: Mac mini, 2 monitors
+- Screen A: loops the footage shot so far. Early in shooting, test shots are included too
+- Screen B: a drawing-like layout of a recursively subdivided grid. Each cell shows the following
+  - Metadata of the frame currently on screen A (capture date/time, frame number, layer kind = production / test / reshoot etc.)
+  - The G-code currently being sent to the mill (so the executing line is visible)
+  - 3D of the Box Rig and the mill (the 3D view of §11, used display-only)
+  - Current camera input (live view)
+  - QR code of the devlog (https://baku89.com/assembling-anew)
+### 15.2 Implementation
 
-### 機器接続（§3.5）
-- 2 台の FluidNC は `$I` の `[MSG: Machine: <name>]` で識別する。**config.yaml の `name:` を `AST200`（フライス盤）/ `BoxRig`（Box Rig）にする**（既定。各パネルの config `machine.<id>.fluidncName` で変更可）。
-- **名前で当たらなければ「Grbl っぽいもの = フライス盤」**（2026-09-28）: `MachineDefinition.fluidncFallback`（mill に設定）。`findOwner` の順位は 名前一致（接続済みでも勝つ→その場合は拒否）→ 名前無指定の機械 → fallback 機。無名ボード・素の Grbl・古い config.yaml でも mill に入る（ログに「Taken as … because "<name>" matches no machine name」）。BoxRig は名前一致のみ。
-- **どの Connect… ボタンから選んでも正しい機器に届く**: `requestSerialPort(preferred?)`（`utils/serialDiscovery`）は選ばれたポートを preferred ファミリ → 他の全ファミリ（FluidNC / LED Wall）の順で probe し、`{status, family}` を返す。他所に繋がったら押したパネルに「That port is the LED Wall — connected it there」等を出す。コマンドパレットに `Connect Serial Device…`（preferred 無し）と `Rescan Serial Ports`（`discoverSerialPorts()`）。手動選択は過去の rejection を無視して再 probe、バックグラウンド discovery は rejection を尊重。`SerialFamily` に `label` 必須。
-- **接続まわりの堅牢化（2026-10-01、実機未確認・vitest `serialDiscovery.test.ts` のみ）**: (1) 所有表 `owners` は `SerialFamily.holder(port)`（そのファミリが今そのポートで開いている機器名、無ければ null）と照合し、裏付けの無い記録は捨てる。(2) probe は 1 回 12 秒で打ち切る（`port.open()` / `close()` には timeout が無く、1 ポートが戻らないと `running` が終わらず以後の Connect が全部「Connecting…」のまま固まっていた）。打ち切りは `{status:'rejected', stuck:true}`。(3) ポートを選んでいる間にバックグラウンド discovery が同じポートを繋いだ場合は `owned` でなく `adopted`。(4) エラー文は `serialRequestError()` に集約し、ポートの素性（`describeSerialPort` = チップ名 + VID:PID、例 `CP210x 10c4:ea60`）と掴んでいる機器名（`Box Rig` / `Mill` / `LED Wall`）を出す。(5) `Rescan Serial Ports` は rejection を消してから再走査（USB を先に挿して後から電源を入れた基板を拾い直せる）。(6) ws-fanout の `WebSerialTransport` は読み取りループが自分で終わったとき（抜線など、読み取り口が無くなったとき）もポートを閉じる。以前は切断通知だけ出してポートを開いたままにしていたので、リロードまで LED に再接続できなかった（`sender/test/serial.test.ts`）。フレーミング／ブレーク／オーバーランなどの非致命エラーでは閉じずに読み直す（2026-10-02、下の「LED の基板が最後のフレームを覚える」）。
-- **Hold 中の基板への接続（2026-10-01）**: FluidNC は Hold / Door の間、リアルタイム文字（`?` `~` `^X` など）にしか応えず、行コマンドは `$I` も含めて実行も `ok` もしない（v3.9.9 `Protocol.cpp`: 行を実行するメインループが `protocol_exec_rt_suspend()` の中で止まる）。Idle で `!` を送っても Hold になるので、`stop()` / ESTOP のあとリロードすると両機とも Hold で、以前は `$I` が timeout → 「FluidNC ではない」と拒否 → Resume / Reset は接続しないと押せない、で電源を入れ直すしかなかった。
-  - `identify()` は `?` が Hold / Door を返したら `$I` を送らない（待たされた行は解除後に走り、その遅れた `ok` が別の行の返事になるため）。
-  - **機械のパネル / タイトルバーの Connect… から選んだとき**: その機械に「未識別」で仮接続する（`machine.unidentified`）。パネルに Resume / Reset が出て、行コマンド（`send` / `stream`、ジョグ・ホーミング・unlock）は拒否。Hold を抜けたら 300 ms 待って `$I`（`confirmIdentity`）→ 自分なら確定、別の機械なら切断して discovery がそちらへ渡す（ピッカーでは 2 台を見分けられないので、取り違えても解除後に正しい側へ行く）。
-  - **バックグラウンド discovery / 他所からの pick**: 繋がずに閉じ、probe は `{undecided: 文}` を返す（`SerialProbeResult` の第三の答え）。rejection には数えないので次の discovery でまた訊く。LED など残りのファミリには回さない。未接続の機械のパネルに「Hold 中の基板がある、Connect… で選んで resume / reset」を出す。
-  - タイトルバーのポップアップにも `lastError` を出す（以前は無言で「Not connected」に戻った）。
-  - **リミットの alarm（critical alarm）も同じ扱い（2026-10-25）**: FluidNC はハード / ソフトリミットの alarm（`ALARM:1` / `ALARM:2`）の間、**リセット（Ctrl-X）と `?` 以外の行を処理しない**（`Protocol.cpp` の critical event ループ）。koma は接続時に `$I` で機種を聞くので、Box Rig がソフトリミットで alarm になったあと一度切れると、再接続のたびに `$I` が無応答 → 「FluidNC ではない」と拒否 → rejection に入って背景の discovery も諦める、で**電源を入れ直すまで繋げなかった**（実機で発生。ホーミング失敗などの普通の Alarm は `$I` に答えるので起きない）。今は `$I` が無応答でも状態が Alarm なら Hold と同じ「未識別の仮接続」にする: パネル / タイトルバーの Connect… から選べば Reset ボタンが出る（Resume は意味が無いが害も無い）、背景の discovery は undecided（rejection に数えない）でパネルに案内を出す。未識別 + Alarm のあいだは `$I` を繰り返さず（`identityWaitsForReset`）、Reset のバナー（`reset` イベント）で解除して `confirmIdentity` → 識別 → あとは普通の Alarm なので Unlock / ホーミング。**切断そのものの原因**（実機ログ: `ALARM:2` の直後に koma の「Disconnected」、バナー無し）は `FluidNCClient` の読み取りループで、`reader.read()` の reject を全部「デバイスが消えた」として `close()` していたこと。Web Serial は framing / parity / break / overrun の**非致命エラー**でも `read()` を reject して新しい `readable` を出す（ws-fanout の `WebSerialTransport` では 2026-10-02 に直してあった）。リミット alarm で全ドライバと Y のブレーキが同時に落ちるノイズで起きたと見ている。今は ws-fanout と同じく `port.readable` が残っていれば読み直して接続を保つ（`readError` イベント、ログに「Serial read error (noise on the line) — still connected」）。`readable` が無くなったときだけ閉じる。
-  - **誤判定の修正と自動の仮接続（2026-11-03、`src/utils/fluidnc/identify.ts`、vitest）**: 以前は Alarm 中に `$I` が**どんな理由で失敗しても** critical alarm 扱いだった（ポートを開いたときのリセットでバナーが in-flight の行を落とす、`ALARM:N` や `error:N` が割り込む、など）。今は **timeout（無言）のときだけ** critical / Hold と見なし、それ以外の失敗と中身の無い `ok` は 300 ms 置いて 3 回まで聞き直す。さらに名乗れない基板でも、**待っている機械のうち同じ USB チップ（VID:PID、config の `machine.<id>.lastPortId`）で最後に識別した機械が 1 台だけなら、または待っている機械が 1 台だけなら**、背景の discovery でも仮接続する（`likelyOwner`。Reset / Resume だけ効き、解除後の `$I` で確定、違えば引き渡し）。Box Rig は CP210x、フライス盤は CH340 なので区別が効く。一度も識別していない・決まらないときだけ従来の案内が出る。確認はヘッドレス Chromium + 偽の FluidNC 2 台（Hold 中は行を溜めて返さない）: 起動時の案内、仮接続 → Reset / Resume → 識別、取り違え → もう一方へ引き渡し、未識別中はジョグ無効。**実機では未確認**（`^X` 後に Alarm になる設定、Door 状態、解除直後に古い行の `ok` が返る場合）。
-- **PiBot V4.96 Pro の USB まわり（販売元ページより、実機では未確認）**: USB-UART は「CP2102-class」。LED の NodeMCU（CP2102）と同じ VID:PID になるので、3 台ともピッカーの表示でも `describeSerialPort` でも区別できない（macOS の `cu.usbserial-…` も挿した順で変わる）。機器の判別は probe だけが頼り。基板に **USB 5V test jumper** があり、挿すと USB の 5V で基板が動く（ベンチテスト用）。主電源 12–24V を繋ぐ前に外す指定。外した状態では USB だけ挿しても ESP32 は動かない。
-- `navigator.serial.getPorts()` の全ポートを起動時と `connect` イベント時に順に開いて識別し、該当機に渡す。LED（ws-fanout）も同じ仕組みで PING/INFO で識別。ポート open は ESP32 をリセットし得るので、1 ポートは 1 回しか開かない（`serialDiscovery` が調停）。
-- 送信は 1 行→`ok` 待ち。realtime（`?` `!` `~` `^X` `0x85`）は生バイトで別送。`waitIdle` は Idle を 2 回連続で見るまで待つ（`ok` は「planner に入った」の意味で、直後の 1 回目の Idle は信用しない）。
+- Build it as a separate route of koma
+- **Handing over the captured data**: (changed 2026-09-27, see implementation note "koma-relay") the shooting machine's koma pushes a display copy to koma-relay, which lives on the Mac mini, and the exhibit screen reads it over HTTP. The Dropbox + folder picker method below remains as a fallback
+- (Old plan) Sync the shooting machine's koma project folder to the Mac mini with Dropbox or similar, and read it directly from the exhibit screen with Chrome's File System Access API (`showDirectoryPicker()`)
+  - koma on the shooting side uses a real-folder project (13.1)
+  - Save the folder handle in IndexedDB so it can be reopened after a restart. Being asked for permission on every restart makes each morning's startup a chore, so use Chrome's "Allow on every visit" (persistent permission)
+  - Set Dropbox to "Available offline" (online-only files can't be read)
+  - A half-written file may be read mid-sync, so if JSON parsing fails, wait a little and read again
+  - Detect changes with `FileSystemObserver` if available, otherwise poll every few seconds
+  - Resized images (14.3) are created in OPFS on the Mac mini side
+- When screen A's frame changes, screen B's metadata switches to match that frame
+- Playback uses the resized-image cache of 14.3. Frames number in the thousands, so preload only around the playback position
+- Hold the grid as data, a split tree (direction, ratio, content), so that pane contents can be swapped
+- Generate the QR code in the browser
 
-### previz/frames.json（§13.1 の未決を仮決め）
+**Handing over the live view and CNC state**
+
+The synced folder is enough for captured frames, but the live view, the G-code line being sent, and the current positions of the Box Rig and the mill are needed in real time. Dropbox sync is too slow, so they are sent from the shooting machine through the WebSocket relay of §9. A WebUSB camera and WebSerial devices can only be held by one tab, so the exhibit screen never touches them directly.
+
+**Placement on 2 screens**
+
+- Enumerate the screens with Chrome's Window Management API (`getScreenDetails()`), place a window on each monitor and make it fullscreen
+- Permission must be granted the first time only
+
+### 15.3 Startup and always-on display
+
+- Powering on alone must bring up the exhibit screen. On the Mac mini, turn on "Start up automatically after a power failure", and a login item launches Chrome in kiosk mode and opens the exhibit screen
+- Stop display sleep with both the Wake Lock API and the macOS settings
+- The same layout is shown for 3.5 months, so as a burn-in countermeasure shift the whole thing a few px every few minutes (especially with OLED)
+
+### 15.4 Open questions
+
+- Until when test shots are included in screen A (switch by the number of production frames, or manually)
+- Screen A's playback speed (18fps as in production?) and the loop range (all frames, or only the most recent)
+
+---
+
+## Implementation notes (as-built, as of the first commit 2026-09-24)
+
+Current state of the `addsub` branch. Records the differences from the spec (the sections above) and the assumptions that need checking on real hardware.
+
+### filmLift (2026-09-28, k_base removed)
+- The old `kBase` (number of the bottom block, lift = 60·kBase) only works if block height is constant, so it was replaced with **`project.addsub.filmLift` (mm)**. Coordinates, LED, G54 origin, replay and recall all use only this mm value. Shots record `shot.filmLift` (the old `shot.kBase` is converted to 60·kBase by `migrateAddsubData` on load, `_trash` included).
+- `project.addsub.blockHeight` is the default for "height of the next block to add" (initial value of Append Block…, the display cube in 3D).
+- The exhibit's relay / project.json reading looks at `filmLift` and, if absent, converts from the old `kBase`.
+
+### How commits are split
+- Generic, can go back to `main`: `src/utils/fluidnc/` (WebSerial client, status/`$I` parsing, G-code builder, vitest), `src/utils/serialDiscovery.ts`, `src/stores/machine.ts` (`defineMachineStore` factory), `src/components/MachinePanel.vue`, `TitleBarMachineConnection.vue`, the project store exposing `directoryHandle` and cloneDeep of the defaults on open.
+- Work-specific (stays in this branch): `src/addsub/**`, `src/exhibit/**` + `exhibit.html`, the integration in `App.vue`/`TitleBar.vue`, the `dev_modules/ws-fanout` submodule, removal of the Tracker UI.
+
+### Device connection (§3.5)
+- The 2 FluidNC boards are identified by `[MSG: Machine: <name>]` in `$I`. **Set `name:` in config.yaml to `AST200` (mill) / `BoxRig` (Box Rig)** (the defaults. Changeable with each panel's config `machine.<id>.fluidncName`).
+- **If no name matches, "anything Grbl-like = the mill"** (2026-09-28): `MachineDefinition.fluidncFallback` (set on mill). `findOwner`'s order is name match (wins even if already connected → rejected in that case) → a machine with no name specified → the fallback machine. Unnamed boards, plain Grbl and old config.yaml also land on mill (the log says "Taken as … because "<name>" matches no machine name"). BoxRig is name match only.
+- **Whichever Connect… button you pick from, it reaches the right device**: `requestSerialPort(preferred?)` (`utils/serialDiscovery`) probes the chosen port in the order preferred family → all other families (FluidNC / LED Wall) and returns `{status, family}`. If it connected elsewhere, the panel you pressed shows "That port is the LED Wall — connected it there" etc. The command palette has `Connect Serial Device…` (no preferred) and `Rescan Serial Ports` (`discoverSerialPorts()`). Manual selection ignores past rejections and re-probes; background discovery respects rejections. `SerialFamily` requires `label`.
+- **Hardening of connection handling (2026-10-01, unverified on real hardware, vitest `serialDiscovery.test.ts` only)**: (1) The ownership table `owners` is checked against `SerialFamily.holder(port)` (name of the device that family currently has open on that port, null if none), and unbacked records are dropped. (2) A probe is cut off after 12 seconds (`port.open()` / `close()` have no timeout, and when one port didn't return, `running` never ended and every later Connect stayed stuck at "Connecting…"). A cutoff is `{status:'rejected', stuck:true}`. (3) If background discovery connected the same port while you were picking it, it is `adopted`, not `owned`. (4) Error text is consolidated in `serialRequestError()` and shows the port's identity (`describeSerialPort` = chip name + VID:PID, e.g. `CP210x 10c4:ea60`) and the name of the device holding it (`Box Rig` / `Mill` / `LED Wall`). (5) `Rescan Serial Ports` clears rejections before rescanning (it can pick up a board whose USB was plugged in first and powered later). (6) ws-fanout's `WebSerialTransport` also closes the port when the read loop ends by itself (unplugging etc., when the readable is gone). Previously it only emitted the disconnect notice and left the port open, so the LED could not be reconnected until a reload (`sender/test/serial.test.ts`). On non-fatal errors such as framing / break / overrun it does not close but reads again (2026-10-02, "The LED board remembers the last frame" below).
+- **Connecting to a board in Hold (2026-10-01)**: During Hold / Door, FluidNC only answers realtime characters (`?` `~` `^X` etc.); line commands, `$I` included, are neither executed nor answered with `ok` (v3.9.9 `Protocol.cpp`: the main loop that executes lines is stopped inside `protocol_exec_rt_suspend()`). Sending `!` while Idle also puts it in Hold, so reloading after `stop()` / ESTOP left both machines in Hold, and previously `$I` timed out → rejected as "not FluidNC" → Resume / Reset can't be pressed without connecting, so the only way out was power-cycling.
+  - `identify()` does not send `$I` if `?` returns Hold / Door (a held-back line runs after release, and that late `ok` becomes the reply to another line).
+  - **When picked from the machine's panel / the title bar's Connect…**: provisionally connect to that machine as "unidentified" (`machine.unidentified`). The panel shows Resume / Reset, and line commands (`send` / `stream`, jog, homing, unlock) are refused. Once out of Hold, wait 300 ms then `$I` (`confirmIdentity`) → confirmed if it is this machine; if it is the other machine, disconnect and discovery hands it over (the picker can't tell the 2 boards apart, so even if mixed up it goes to the right side after release).
+  - **Background discovery / a pick from elsewhere**: close without connecting, and the probe returns `{undecided: text}` (the third answer of `SerialProbeResult`). It doesn't count as a rejection, so the next discovery asks again. It is not passed on to the remaining families such as LED. The unconnected machine's panel shows "a board is in Hold, pick it with Connect… and resume / reset".
+  - `lastError` is also shown in the title bar popup (previously it silently went back to "Not connected").
+  - **Limit alarms (critical alarms) are handled the same way (2026-10-25)**: During a hard / soft limit alarm (`ALARM:1` / `ALARM:2`), FluidNC **processes no line other than reset (Ctrl-X) and `?`** (the critical event loop in `Protocol.cpp`). koma asks the machine type with `$I` on connect, so once the Box Rig alarmed on a soft limit and then disconnected, every reconnect had `$I` unanswered → rejected as "not FluidNC" → entered the rejections so background discovery gave up too, and **it could not be connected until power-cycled** (happened on real hardware. Ordinary Alarms such as a homing failure answer `$I`, so it doesn't happen there). Now, even with `$I` unanswered, if the state is Alarm it becomes the same "unidentified provisional connection" as Hold: picking from the panel / title bar Connect… shows the Reset button (Resume is meaningless but harmless), background discovery is undecided (not counted as a rejection) and shows guidance in the panel. While unidentified + Alarm, `$I` is not repeated (`identityWaitsForReset`); the Reset banner (`reset` event) releases it and `confirmIdentity` → identified → from there it is an ordinary Alarm, so Unlock / homing. **The cause of the disconnect itself** (real-hardware log: koma's "Disconnected" right after `ALARM:2`, no banner) was that `FluidNCClient`'s read loop treated every `reader.read()` rejection as "the device is gone" and called `close()`. Web Serial also rejects `read()` on **non-fatal errors** (framing / parity / break / overrun) and provides a new `readable` (fixed in ws-fanout's `WebSerialTransport` on 2026-10-02). We believe it was caused by the noise of all drivers and the Y brake dropping at once on the limit alarm. Now, as in ws-fanout, if `port.readable` remains it reads again and keeps the connection (`readError` event, log "Serial read error (noise on the line) — still connected"). It closes only when `readable` is gone.
+  - **Fix for misjudgment, and automatic provisional connection (2026-11-03, `src/utils/fluidnc/identify.ts`, vitest)**: Previously, during Alarm, `$I` failing **for any reason** was treated as a critical alarm (the banner from the reset on opening the port dropping the in-flight line, `ALARM:N` or `error:N` cutting in, etc.). Now **only a timeout (silence)** is taken as critical / Hold; other failures and an `ok` with no content are re-asked up to 3 times at 300 ms intervals. Furthermore, even for a board that can't name itself, **if among the waiting machines exactly 1 was last identified on the same USB chip (VID:PID, config `machine.<id>.lastPortId`), or if only 1 machine is waiting**, background discovery also connects provisionally (`likelyOwner`. Only Reset / Resume work; confirmed by `$I` after release, handed over if wrong). The Box Rig is CP210x and the mill is CH340, so they can be told apart. The old guidance appears only when never identified or undecidable. Checked with headless Chromium + 2 fake FluidNC boards (which hold lines without answering during Hold): the guidance at startup, provisional connection → Reset / Resume → identification, mix-up → handover to the other, jog disabled while unidentified. **Unverified on real hardware** (a config that goes to Alarm after `^X`, the Door state, the case where an old line's `ok` comes back right after release).
+- **USB on the PiBot V4.96 Pro (from the vendor's page, unverified on real hardware)**: The USB-UART is "CP2102-class". It has the same VID:PID as the LED's NodeMCU (CP2102), so the 3 boards can't be distinguished in the picker or by `describeSerialPort` (macOS's `cu.usbserial-…` also changes with plug-in order). Probing is the only way to tell devices apart. The board has a **USB 5V test jumper**; when fitted, the board runs on USB 5V (for bench tests). It is specified to be removed before connecting the 12–24V main supply. With it removed, plugging in USB alone does not run the ESP32.
+- All ports from `navigator.serial.getPorts()` are opened in turn at startup and on the `connect` event, identified, and handed to the matching machine. The LED (ws-fanout) is identified by PING/INFO with the same mechanism. Opening a port can reset the ESP32, so each port is opened only once (`serialDiscovery` arbitrates).
+- Sending is 1 line → wait for `ok`. Realtime (`?` `!` `~` `^X` `0x85`) is sent separately as raw bytes. `waitIdle` waits until Idle is seen 2 times in a row (`ok` means "entered the planner", and the first Idle right after it is not trusted).
+
+### previz/frames.json (provisional decision for the open question of §13.1)
 ```json
 {
   "version": 1,
@@ -529,47 +528,47 @@ koma の別 URL として、会場のモニターに映す画面を用意する�
   ]
 }
 ```
-- `position` は film 座標 mm・投影中心（入射瞳）。`rotation` は quaternion、代わりに `"angles": {"tilt","pan","roll"}`（度）でも可。
-- `paths` は省略時の既定パターン（`%04d` = `frame` の値）。フレーム個別の `gcode`/`render` が優先。`"cut": false` で切削なし。`led` / `ledTopFilmY`（照明の画像）は 2026-10-02 に廃止、書いてあっても無視する。
-- koma 側は timeline frame + `project.addsub.previzFrameOffset` = previz `frame`。`FileSystemObserver` があれば監視、無ければ 3 秒ポーリング。parse 失敗は書きかけとみなし再試行。
+- `position` is film coordinates in mm, the center of projection (entrance pupil). `rotation` is a quaternion; `"angles": {"tilt","pan","roll"}` (degrees) is accepted instead.
+- `paths` is the default pattern when omitted (`%04d` = the value of `frame`). A frame's own `gcode`/`render` take priority. `"cut": false` means no cutting. `led` / `ledTopFilmY` (lighting images) were removed 2026-10-02 and are ignored if present.
+- On the koma side, timeline frame + `project.addsub.previzFrameOffset` = previz `frame`. Watched with `FileSystemObserver` if available, otherwise polled every 3 seconds. A parse failure is taken as half-written and retried.
 
-### シーケンス（§2）
-- `src/addsub/stores/sequence.ts`。ステップ: `(rig ∥ led) → cut → extend → settle → capture → park → retract`（2026-10-16 に rig / led を先頭へ。主軸停止・退避は CAM の G-code に含まれるので `cut` の一部。rig 移動と LED は別機器なので並列）。各ステップ完了ごとに `project.addsub.sequence` に進行を保存（frame / step / done / status / returnPosition）。パネルの「Resume」でステップを選んで再開。
-- `cut` は（`cutSetsWorkOffset` がオンなら）先に `G10 L2 P1` で G54 原点を `filmOriginMill(filmLift)` に合わせてから G-code を流す。`extend` 前の table 位置を `returnPosition` に保存し `retract` で戻す。
-- `stop()` = abort + 両機に feed hold。**ESTOP**（タイトルバーの赤ボタン / コマンド `estop` / `shift+escape`）= シーケンス実行中でなくても両機を同時に feed hold + 主軸停止（0x9E）。復帰（`~`/`$X`/reset）は機械パネルから。
-- Sigma fp の撮影は App.vue の `shoot()` をそのまま使う（`sequence.registerCapture`）。park 参照ショットは kind `park` のレイヤー（無ければ作る）に入る。
-- **再演パス（§7.2）**: `startReplay(range)`。記録済みショットの rig 軸を `Δlift`（現在の filmLift − 撮影時の `shot.filmLift`）だけ持ち上げ、記録した LED の粒をそのまま戻し、露出を再適用して kind `replay`・ラベル `Replay +<lift>mm` のレイヤーに撮り直す（rig ∥ led → settle → capture）。
-- **レイヤー（§14.1 の実装）**: レイヤーは「名前付きの独立したタイムライン（本編とフレーム番号を共有）」で、いくつでも作れる（`project.layers[i] = {id, name}`、index = `koma.shots[]` のスロット。追加のみで並べ替え・削除はしない）。機能の割り当ては無く、テストも再演も park もただの名前付きレイヤー。**表示情報はプリセット** `project.layerPresets[]`（`{id, name, layers: [{layerId, opacity, mixBlendMode}]}`、配列順 = 表示順（下→上）、載っていないレイヤーは非表示）で、`activeLayerPreset` で切替。Layers ダイアログ（`command+shift+L` / Timeline 左端のレイヤー名クリック）でプリセットの作成・改名・削除、レイヤーの表示/順序/ブレンド/不透明度、追加、撮影先の指定。タイムライン・プレビューはアクティブなプリセットの順で合成（`compositeLayers`）。**「画像の下をクリックするとレイヤーが増える」挙動は廃止**（↑↓は表示順で移動）。旧ファイルはレイヤーの opacity/blend を "Default" プリセットへ移行。
-- **レイヤーの削除と一覧の並び（2026-10-01）**: レイヤーは保存スロット（index = `koma.shots[]` の位置、ファイル名にも入る）なので、**削除はスロットに印を付けるだけ**（`layer.deleted`）。ショット・ファイル・plan はそのまま、番号の振り直しもファイル移動も無い。削除したレイヤーは全プリセット・タイムライン・Park layer の選択肢・relay の push・exhibit（本編の穴埋め previz、他テイク、そのレイヤーの `_trash`）から消える。Layers ダイアログの各行のゴミ箱で削除、下の「Deleted」欄の Restore で戻せる（全プリセットの一番上に非表示で戻る）。本編（layer 0）は削除不可、撮影スロットが載っていたら同じコマの本編へ移す。undo には乗らない。**ディスクは空かない**（完全消去は未実装）。
-  - プリセットは `stack`（非表示も含む全レイヤーの並び、`hidden` 付き）を正とし、`layers`（表示中だけ）はそこから毎回作り直す派生。古いビルド（配信中の exhibit など）は `layers` だけを読むので従来どおり動く。Show のオン/オフは `hidden` を切り替えるだけなので**行が動かない**（以前は非表示にするとプリセットから外れ、戻すと一番上に入り直し、blend / opacity も消えていた）。並べ替えは行の左端のハンドルをドラッグ（2026-11-03 に chevron から変更。非表示の行にも効く）。旧ファイルはプリセットに無いレイヤーを一番上に非表示で足す。
-  - **exhibit に出るのは「Exhibit」プリセットで Show になっているレイヤーだけ**（2026-10-15 に再確認）。`addLayer` は新しいレイヤーを「作ったときのアクティブなプリセット」以外では非表示で足していたので、別のプリセットで作った `261001_carve-test` や、Exhibit 作成時に外れていた `VICE_pole main` は展示画面に出なかった（relay には lv が届いていて、exhibit 側 `exhibitLayers()` で落ちていた）。既存のレイヤーは Layers ダイアログで Exhibit プリセットに切り替えて Show を入れる。**新しいレイヤーは名前が "Exhibit" のプリセットにも Show で入る**ようにした（`project.ts addLayer` の `isExhibitPreset`。exhibit 側が名前で特別扱いしているのと同じ約束）。
-  - **本編（Main = layer 0）と previz の穴埋めも Exhibit プリセットを見る**（2026-10-16 夜）: それまでは `frames` の「1. 本編」が `allowed` を見ずに常に Main を流していた（テイクだけが Exhibit で絞られていた）。Main を Exhibit で非表示にすれば本編ごと流れない（穴埋めの previz も出ない）。なお「Exhibit 以外のレイヤーが再生されている」と見えたときは、**展示機の表示用コピー（relay の `project.json`）が古い**か **展示機のビルドが 2026-10-01 より前（`deleted` を知らない）**を先に疑う: 削除したレイヤーは koma 側では消えるが、押し出しは koma が relay に繋がっているときの保存でしか起きない。`curl http://koma-exhibit.local:7777/project/project.json` の `layers[].deleted` と Exhibit プリセットを手元の project.json と見比べる。
-  - exhibit が previz を映すのは「Exhibit」プリセットとは別の仕組み（名前に previz を含むレイヤー、または「Previz」プリセットのレイヤーで、本編の未撮影コマを埋める）。映したくなければそのレイヤーを削除する。
-  - 確認済（スクラッチの Chromium）: Show 切替で行順不変、UI からの削除 → プリセット・表示から消える / ショットは残る / 撮影スロットが本編へ、リロード後も維持、Restore、exhibit のテイク数 7 → 4（previz の穴埋め 3 が消える）。
-- **テストショット**: 「New Test Shot…」で名前付きレイヤーを作り、撮影スロットをそのレイヤーの現在コマに移す。手動撮影もシーケンスもそのレイヤーに沿って進む。park ショットの行き先は Shot Sequence 設定の「Park layer」（未指定なら "Park" を自動作成）、再演パスは `Replay +<lift>mm` を作って進行に id を保存。§14.2 のフォルダ分けは 2026-10-16 に実装（CLAUDE.md「アセット保存」）。
-- **LED**: コマごとの照明の指定は無い（追従 `followCapture` は 2026-10-02 に削除）。`led.mode` の Work light で一時的に全白、`leaveWorkLight()` で点ける前のモードに復帰（2026-10-16 まで `workLight` トグル）。シーケンスの `led` ステップは work light を切り、壁バッファを送り直して ACK を待つ（`led.ensureShown()`。壁が未接続なら何もしない）。
-- **In → Out の連続撮影（2026-10-01）**: `sequence.startRange()`（Shot Sequence の Run「In → Out (a–b)」/ コマンド `sequence_run_range`）。プレビュー範囲の in から out まで、撮影レイヤー上で 1 コマずつ通常のシーケンスを回して out で止まる。既にショットのあるコマは撮り直し（旧ショットは `_trash`）。撮影のたびに out-point が撮影カーソルへ動く既存の挙動は、範囲実行中は毎コマ・終了時に元の範囲へ戻す。途中で止めたら Resume が残りの範囲を続ける（`progress.range`）。plan / previz の無いコマに当たるとそこで止まる（Continuous と同じ）。
-- **settle = 固定待ち + ライブビューが静止するまで（2026-10-01、`src/addsub/motion.ts`）**: `settleMs` は必ず待つ最小値。`settleStill`（既定オン、Settings の「Until Still」）なら、その後もライブビューの連続フレーム差分（160×108 グレースケールの平均絶対差）が「静止時のレベル × 1.5」以下で 1 秒続くまで待ち、`settleMaxMs`（既定 20 秒）で打ち切って撮る（warning を出す）。静止時のレベルは rig を動かす直前に 0.8 秒測り、実行中は**下げる方向にだけ**更新する（前コマの揺れ残りで基準が甘くなっていかないように。打ち切りになったら測り直し）。ライブビューが無い・更新されないときは固定待ちだけ。実行中のメッセージに `motion 0.82 (still ≤ 0.60)` と出るので、効き具合はそこで見る。
-  - 確認はハード無し（偽のリグ + 減衰振動するライブビュー）: 固定 2 秒では残り振幅 3.6 px で撮っていたのが、静止待ちで ~7 秒・0.4–0.5 px。**実機のライブビュー（ノイズ、LED のちらつき、PTP の fps）でしきい値が妥当かは未確認**。効きすぎる（毎コマ打ち切りまで待つ）ならオフにして `settleMs` を伸ばす。定数は `sequence.ts` の `STILL_FACTOR` / `STILL_HOLD_MS`。
+### Sequence (§2)
+- `src/addsub/stores/sequence.ts`. Steps: `(rig ∥ led) → cut → extend → settle → capture → park → retract` (rig / led moved to the front 2026-10-16. Spindle stop and retract are in the CAM's G-code, so they are part of `cut`. The rig move and the LED are separate devices, so they run in parallel). After each step completes, progress is saved to `project.addsub.sequence` (frame / step / done / status / returnPosition). "Resume" in the panel resumes from a chosen step.
+- `cut` (if `cutSetsWorkOffset` is on) first sets the G54 origin to `filmOriginMill(filmLift)` with `G10 L2 P1`, then streams the G-code. The table position before `extend` is saved to `returnPosition` and restored by `retract`.
+- `stop()` = abort + feed hold on both machines. **ESTOP** (red button in the title bar / command `estop` / `shift+escape`) = feed hold + spindle stop (0x9E) on both machines at once, even when no sequence is running. Recovery (`~`/`$X`/reset) is from the machine panel.
+- Sigma fp capture uses App.vue's `shoot()` as is (`sequence.registerCapture`). Park reference shots go into the layer of kind `park` (created if absent).
+- **Replay pass (§7.2)**: `startReplay(range)`. Lifts the rig axes of recorded shots by `Δlift` (current filmLift − `shot.filmLift` at capture), restores the recorded LED pixels as is, reapplies the exposure, and reshoots into a layer of kind `replay` labelled `Replay +<lift>mm` (rig ∥ led → settle → capture).
+- **Layers (implementation of §14.1)**: A layer is "a named independent timeline (sharing frame numbers with the main timeline)", and any number can be created (`project.layers[i] = {id, name}`, index = slot in `koma.shots[]`. Append only, no reordering or deletion). No function is assigned; test, replay and park are all just named layers. **Display information is a preset** `project.layerPresets[]` (`{id, name, layers: [{layerId, opacity, mixBlendMode}]}`, array order = display order (bottom → top), layers not listed are hidden), switched with `activeLayerPreset`. The Layers dialog (`command+shift+L` / clicking the layer name at the left edge of the Timeline) creates, renames and deletes presets, sets layer visibility / order / blend / opacity, adds layers, and sets the capture target. The timeline and preview composite in the active preset's order (`compositeLayers`). **The "clicking below the image adds a layer" behaviour was removed** (↑↓ move in display order). Old files have the layers' opacity/blend migrated to a "Default" preset.
+- **Layer deletion and the order of the list (2026-10-01)**: A layer is a storage slot (index = position in `koma.shots[]`, also part of file names), so **deletion only marks the slot** (`layer.deleted`). Shots, files and plans stay as they are; no renumbering and no file moves. A deleted layer disappears from all presets, the timeline, the Park layer choices, the relay push, and the exhibit (previz filling gaps in the main timeline, other takes, that layer's `_trash`). Delete with the trash can on each row of the Layers dialog; Restore in the "Deleted" section below brings it back (it returns hidden at the top of every preset). The main timeline (layer 0) can't be deleted; if the capture slot was on the layer, it moves to the main timeline at the same frame. Not undoable. **Disk space is not freed** (permanent deletion is not implemented).
+  - A preset's `stack` (the order of all layers including hidden ones, with `hidden`) is the source of truth, and `layers` (visible only) is derived, rebuilt from it every time. Old builds (such as the exhibit being served) read only `layers`, so they work as before. Toggling Show only flips `hidden`, so **rows don't move** (previously hiding removed the layer from the preset, and showing it again reinserted it at the top with blend / opacity lost). Reorder by dragging the handle at the left edge of the row (changed from chevrons 2026-11-03. Works on hidden rows too). For old files, layers not in a preset are added hidden at the top.
+  - **Only layers with Show on in the "Exhibit" preset appear in the exhibit** (reconfirmed 2026-10-15). `addLayer` added new layers hidden in every preset other than "the preset active at creation", so `261001_carve-test`, created under another preset, and `VICE_pole main`, which was left out when Exhibit was created, did not appear on the exhibit screen (the lv had reached the relay and was dropped by `exhibitLayers()` on the exhibit side). For existing layers, switch to the Exhibit preset in the Layers dialog and turn Show on. **New layers now also enter the preset named "Exhibit" with Show on** (`isExhibitPreset` in `project.ts addLayer`. The same convention as the exhibit side treating it specially by name).
+  - **The main timeline (Main = layer 0) and the previz gap filling also follow the Exhibit preset** (2026-10-16 night): until then "1. main timeline" in `frames` always played Main without looking at `allowed` (only takes were filtered by Exhibit). Hiding Main in Exhibit stops the whole main timeline from playing (the gap-filling previz doesn't appear either). Note that when it looks like "a layer outside Exhibit is being played", first suspect that **the exhibit machine's display copy (the relay's `project.json`) is stale** or that **the exhibit machine's build predates 2026-10-01 (doesn't know `deleted`)**: a deleted layer disappears on the koma side, but the push only happens on a save while koma is connected to the relay. Compare `layers[].deleted` and the Exhibit preset in `curl http://koma-exhibit.local:7777/project/project.json` with the local project.json.
+  - The exhibit showing previz is a separate mechanism from the "Exhibit" preset (a layer with previz in its name, or the layers of the "Previz" preset, fill the unshot frames of the main timeline). To keep it off the screen, delete that layer.
+  - Verified (scratch Chromium): row order unchanged when toggling Show, deleting from the UI → disappears from presets and display / shots remain / capture slot moves to the main timeline, persists after reload, Restore, exhibit take count 7 → 4 (the 3 previz gap fills disappear).
+- **Test shots**: "New Test Shot…" creates a named layer and moves the capture slot to the current frame of that layer. Manual shooting and the sequence both proceed along that layer. Park shots go to the "Park layer" of the Shot Sequence settings (auto-creates "Park" if unset); the replay pass creates `Replay +<lift>mm` and saves its id in the progress. The folder split of §14.2 was implemented 2026-10-16 (CLAUDE.md "Asset storage").
+- **LED**: There is no per-frame lighting specification (the follow mode `followCapture` was removed 2026-10-02). Work light in `led.mode` temporarily sets all white, and `leaveWorkLight()` returns to the mode before it was turned on (a `workLight` toggle until 2026-10-16). The sequence's `led` step turns the work light off, resends the wall buffer and waits for the ACK (`led.ensureShown()`. Does nothing if the wall is not connected).
+- **Continuous shooting In → Out (2026-10-01)**: `sequence.startRange()` (Run "In → Out (a–b)" in Shot Sequence / command `sequence_run_range`). From the in to the out of the preview range, runs the normal sequence one frame at a time on the capture layer and stops at out. Frames that already have a shot are reshot (the old shot goes to `_trash`). The existing behaviour of the out-point moving to the capture cursor on every shot is undone during a range run: the original range is restored every frame and at the end. If stopped midway, Resume continues the remaining range (`progress.range`). It stops on reaching a frame with no plan / previz (same as Continuous).
+- **settle = fixed wait + until the live view is still (2026-10-01, `src/addsub/motion.ts`)**: `settleMs` is the minimum that is always waited. With `settleStill` (default on, "Until Still" in Settings), it keeps waiting after that until the difference between consecutive live view frames (mean absolute difference of 160×108 grayscale) stays at or below "the still level × 1.5" for 1 second, and is cut off at `settleMaxMs` (default 20 seconds) and shoots (with a warning). The still level is measured for 0.8 seconds just before moving the rig, and during a run is updated **only downward** (so the baseline doesn't loosen from the previous frame's residual sway. Remeasured after a cutoff). If there is no live view or it isn't updating, only the fixed wait applies. The running message shows `motion 0.82 (still ≤ 0.60)`, so check how well it works there.
+  - Checked without hardware (fake rig + a live view with damped oscillation): where a fixed 2 seconds shot with 3.6 px of residual amplitude, waiting for stillness gives ~7 seconds and 0.4–0.5 px. **Whether the threshold is right for the real hardware's live view (noise, LED flicker, PTP fps) is unverified**. If it is too strict (waits to the cutoff every frame), turn it off and lengthen `settleMs`. The constants are `STILL_FACTOR` / `STILL_HOLD_MS` in `sequence.ts`.
 
-### 作業座標（cncjs 風）
-- MachinePanel は軸ごとに **Machine（MPos）と Work（WPos）** を出し、Work 側に「ここをゼロ」「値を指定」（どちらも `G10 L20 P1`、動かずにオフセットだけ変わる）。「Zero all here」「Go to 0」の行は 2026-10-02 に削除（下の「MachinePanel の軸セル」）。リグは人が読む・打つ数字はすべて作業座標（2026-10-02、下の「Box Rig は Work 座標で扱う」）。フライス盤の G54 は「Set G54」オン時にシーケンスが毎コマ `G10 L2 P1` で film 原点に合わせ直すので、手でゼロを切ってもコマ撮り時には上書きされる。
-- 校正の近道: Shot Sequence 設定「Mill offset」の照準ボタン = 工具先端が film 原点（ブロック A の底面角、テーブルは撮影位置）にある状態で押すと `millOffset = filmOriginWorld + [0, filmLift, 0] − cycle(mpos)` を確定。「Film lift」の照準ボタンはその逆で、millOffset 確定後に接合面へ当てて `filmLift = mpos.z + millOffset.y − filmOriginWorld.y` を実測。
+### Work coordinates (cncjs style)
+- MachinePanel shows **Machine (MPos) and Work (WPos)** per axis, with "zero here" and "set value" on the Work side (both `G10 L20 P1`; only the offset changes, nothing moves). The "Zero all here" / "Go to 0" row was removed 2026-10-02 ("MachinePanel axis cells" below). For the rig, all numbers a person reads or types are work coordinates (2026-10-02, "The Box Rig is handled in Work coordinates" below). With "Set G54" on, the sequence resets the mill's G54 to the film origin with `G10 L2 P1` every frame, so a zero set by hand is overwritten when shooting frames.
+- Calibration shortcut: the crosshair button of "Mill offset" in the Shot Sequence settings = pressed with the tool tip at the film origin (bottom corner of block A, table at the shooting position), it fixes `millOffset = filmOriginWorld + [0, filmLift, 0] − cycle(mpos)`. The crosshair button of "Film lift" is the inverse: after millOffset is fixed, touch the joint surface and it measures `filmLift = mpos.z + millOffset.y − filmOriginWorld.y`.
 
-### 切削パス（G-code）の表示
-- パーサ `src/utils/fluidnc/toolpath.ts`（G0–G3・平面・G90/91・G20/21・G53 はスキップ、円弧は折れ線化、行番号つき、vitest あり）。
-- **exhibit の G-CODE 区画**（図録の `gcode-viz.psd` の作法）: いま映っているコマの NC を、細線（切削 = 白 45%、ラピッド = 灰 25%）＋各行の G-code 文字を移動終点に添えて、ゆっくり回る透視投影で 2D canvas に描く。ヘッダ行（G90 G94 … M3）は始点に積む。文字数は区画面積に応じて間引き。NC の解決: 本編／previz コマは `previz/frames.json`、他レイヤーのテイクは `project.addsub.layerGcode[layerId]`（`%04d` = そのレイヤーのフレーム）。vice-tests-2021 では 2021 年の `render/<scene>/<scene>_nc/<scene>.NNN_T?.nc`（フレーム NNN = 1 始まり、T は最大のもの）を `previz/gcode/<scene>/%04d.nc` に取り込み済み（pole / natori / bevel / arcwave / scifi / logo。arc2 と VICE_001 は該当無し）。
-- koma 本体の 3D プレビューには G-code を出さない（ユーザー判断）。exhibit 側の線は WebGL（three.js LineSegments）で描き、14k 行のファイルでも 60fps。文字は 200 行に 1 つ。
+### Displaying the toolpath (G-code)
+- Parser `src/utils/fluidnc/toolpath.ts` (G0–G3, planes, G90/91, G20/21; G53 is skipped; arcs become polylines; with line numbers; has vitest).
+- **The exhibit's G-CODE pane** (in the manner of the catalogue's `gcode-viz.psd`): draws the NC of the frame now on screen on a 2D canvas in a slowly rotating perspective projection, as thin lines (cut = white 45%, rapid = gray 25%) + each line's G-code text placed at the end point of its move. Header lines (G90 G94 … M3) are stacked at the start point. The amount of text is thinned according to the pane's area. Resolving the NC: main-timeline / previz frames use `previz/frames.json`; takes on other layers use `project.addsub.layerGcode[layerId]` (`%04d` = that layer's frame). In vice-tests-2021, the 2021 files `render/<scene>/<scene>_nc/<scene>.NNN_T?.nc` (frame NNN = 1-based, T is the largest one) have been imported to `previz/gcode/<scene>/%04d.nc` (pole / natori / bevel / arcwave / scifi / logo. arc2 and VICE_001 have none).
+- G-code is not shown in the 3D preview of koma itself (user's decision). The lines on the exhibit side are drawn with WebGL (three.js LineSegments), 60fps even for a 14k-line file. Text is 1 per 200 lines.
 
-### 座標・運動学（§3.0, §7.1, §10）
-- `src/addsub/coords.ts`, `kinematics.ts`。R = Ry(pan)·Rz(roll)·Rx(tilt)、分解は `rotationToAngles`（ロール ±90° でジンバルロック）。IK/FK は vitest で往復確認済み。
-- **実機で要確認の仮定**: 回転軸の符号（`calibration.rotarySigns`）、film 原点の world 位置（`filmOriginWorld`）、`rigOffset`、`millOffset`、フライス盤は X/Y ともテーブル移動（AST200）として `tableShiftWorld` で扱っている。
-- 校正ウィザード（§12）は未実装。値は Shot Sequence パネルの Settings で手入力。
+### Coordinates and kinematics (§3.0, §7.1, §10)
+- `src/addsub/coords.ts`, `kinematics.ts`. R = Ry(pan)·Rz(roll)·Rx(tilt); decomposition is `rotationToAngles` (gimbal lock at roll ±90°). IK/FK round trip verified in vitest.
+- **Assumptions to check on real hardware**: the signs of the rotary axes (`calibration.rotarySigns`), the world position of the film origin (`filmOriginWorld`), `rigOffset`, `millOffset`, and that the mill is handled with `tableShiftWorld` as table-moving in both X and Y (AST200).
+- The calibration wizard (§12) is not implemented. Values are entered by hand in Settings of the Shot Sequence panel.
 
-### LED 配置と Box Rig の見た目（§8、Houdini から書き出す）
-**（2026-10-16）LED の配置は `src/addsub/led/layout.ts` にハードコードした。`set.json` の `led` は読まない（下の「LED 配置のハードコードと出力モードのラジオ」）。`geometry` は従来どおり。** 以下は当時の記録。
+### LED layout and the look of the Box Rig (§8, exported from Houdini)
+**(2026-10-16) The LED layout was hard-coded in `src/addsub/led/layout.ts`. `led` in `set.json` is not read ("Hard-coded LED layout and the output mode radio" below). `geometry` is as before.** What follows is the record from that time.
 
-`previz/set.json`（koma は読むだけ。frames.json と同じ監視）:
+`previz/set.json` (koma only reads it. Watched the same way as frames.json):
 ```json
 {
   "version": 1,
@@ -578,7 +577,7 @@ koma の別 URL として、会場のモニターに映す画面を用意する�
     "pitch": 33.333,
     "lines": [
       {"name": "L1", "pixels": [[x, y, z], ...]},
-      {"name": "L2", "pixels": [...]}, ... 8 本（ws-fanout のライン順 L1 L2 B1 B2 R1 R2 F1 F2）
+      {"name": "L2", "pixels": [...]}, ... 8 lines (ws-fanout line order L1 L2 B1 B2 R1 R2 F1 F2)
     ]
   },
   "geometry": [
@@ -587,437 +586,434 @@ koma の別 URL として、会場のモニターに映す画面を用意する�
   ]
 }
 ```
-- `pixels` は粒ごとに **world 座標 [x, y, z]（mm）**。以前あった 4 つ目の値 `u`（展開図上の横位置）と `imageWidth` は 2026-10-02 に廃止。古い set.json に残っていても読める（無視する）。
-- `geometry` は表示専用の glTF（Houdini の ROP glTF、mm 単位）。リグ・壁・フライス盤など任意。無い間はパラメータ生成の立方体外形を出す。
-- `set.json` が無いときだけ `led/layout.ts` の生成器にフォールバック。**実測（2026-09-25）: 壁は X 1831 × Y 1400 × Z 1991 mm、テープ 1400 mm = 高さなので縦置き、粒ピッチ 33.3 mm、テープ間隔 100 mm。** **本数はラインごとに持つ**: `project.addsub.led.layout.strips`（面 → [ライン 1, ライン 2]。既定 L 10 + 9 / **B 9 + 9** / R 10 + 9 / **F 10 + 10**。B と F はユーザーが実物を数えた値、L と R は数え直していない、2026-10-02）。面の上に中央寄せで並べ、ライン内は上→下→上のジグザグ。LED パネルの Layout… に `Strips L / B / R / F` の入力があり、その場で直せる。以前は幅 ÷ 間隔で B/F を 18 本（10 + 8）と計算していて、B2 の最後の 1 列と F2 の最後の 2 列に koma が何も送っていなかった（基板が絵を覚えるようになって、その列に古い色が残って見えて発覚）。**実物より短く設定したラインは、末尾の列が古い色のまま残る。長く設定しても害は無い。** F1 の 10 本のうち 1 本は実物では L 面側に回り込んでいるが、内蔵配置では 20 本とも F 面に 100 mm 間隔で置くので、3D ビューでは F 面の両端から少しはみ出す（位置だけの違い。正確な位置は set.json で）。旧プロジェクトに残る `stripsPerLine` は使わない。ファームは全ライン 420 粒のままなので、LED パネルの「Line counts differ: firmware 420/… vs layout 420/378/…」は出たままになる（9 本のラインの 379 粒目以降は実物が無い）。開始側（`startSide`）と壁の上端 Y（`topY` = 1400 と仮定）は要確認。
-- **Box Rig の可動域（機械座標、2026-10-02 更新）**: **X/Z は機械原点（枠の中心）を挟んで −550…+550**、**Y は 0…−950**（上でホーミング、負方向。2026-10-02 までは −900）。`rigLimits = x [−550,550], y [−950,0], z [−550,550]`（`config.ts` の `RIG_LIMITS`）。既定の `rigOffset = [0, −1300, 0]` はコントローラが Work オフセットを報告するまでの仮の値（「Box Rig は Work 座標で扱う」）。以前の既定値（0…1200 / offset [−600,−1300,−600]、または Y −900）のまま保存されたプロジェクトは `migrateAddsubData` が新既定に置き換える（ユーザーが編集した値は触らない）。Plan パネルとジョグの範囲もこれに従う。
-- firmware の INFO と粒数が食い違うと LED パネルにエラーを出す。
+- `pixels` is, per pixel, **world coordinates [x, y, z] (mm)**. The former 4th value `u` (horizontal position on the unfolded drawing) and `imageWidth` were removed 2026-10-02. An old set.json that still has them can be read (they are ignored).
+- `geometry` is display-only glTF (Houdini's ROP glTF, in mm). Rig, walls, mill etc., all optional. While absent, a parametrically generated cube outline is shown.
+- Falls back to the generator in `led/layout.ts` only when `set.json` is absent. **Measured (2026-09-25): the wall is X 1831 × Y 1400 × Z 1991 mm; the tape is 1400 mm = the height, so it is mounted vertically; pixel pitch 33.3 mm; tape spacing 100 mm.** **Strip counts are held per line**: `project.addsub.led.layout.strips` (face → [line 1, line 2]. Defaults L 10 + 9 / **B 9 + 9** / R 10 + 9 / **F 10 + 10**. B and F are values the user counted on the real thing, L and R were not recounted, 2026-10-02). Strips are centered on the face, zigzagging top → bottom → top within a line. Layout… in the LED panel has `Strips L / B / R / F` inputs, so it can be fixed on the spot. Previously B/F were computed as width ÷ spacing = 18 strips (10 + 8), and koma sent nothing to the last 1 column of B2 and the last 2 columns of F2 (discovered when the board began remembering the picture and old colors were seen left on those columns). **A line configured shorter than the real one keeps old colors on its trailing columns. Configuring it longer does no harm.** 1 of F1's 10 strips actually wraps around to the L face side on the real thing, but the built-in layout puts all 20 on the F face at 100 mm spacing, so in the 3D view they stick out slightly past both ends of the F face (a difference in position only. Exact positions go in set.json). `stripsPerLine` left in old projects is not used. The firmware still has 420 pixels on every line, so "Line counts differ: firmware 420/… vs layout 420/378/…" in the LED panel stays displayed (pixels from the 379th on of a 9-strip line don't physically exist). The start side (`startSide`) and the wall's top Y (`topY` assumed = 1400) need checking.
+- **(2026-11-29) Z travel is −550…+605**: after `$HY` → `$H=XZ` the rig reports MPos Z 605.000 (X 500.019, Y 0), which sat outside the old ±550 and turned the Z field red. `RIG_LIMITS.z = [-550, 605]`; projects still holding the previous default are migrated. The −550 end and X (homes at ~500, koma still allows ±550) were not re-measured. An `ALARM:2` soft limit on a typed `A-90` right after that homing is FluidNC's own check and is still open: needs the board's `$CD` (suspects: A's unhomed soft-limit range, or X sitting half a step above its 500 maximum).
+- **Box Rig travel limits (machine coordinates, updated 2026-10-02)**: **X/Z are −550…+550 around the machine origin (center of the frame)**, **Y is 0…−950** (homes at the top, negative direction. −900 until 2026-10-02). `rigLimits = x [−550,550], y [−950,0], z [−550,550]` (`RIG_LIMITS` in `config.ts`). The default `rigOffset = [0, −1300, 0]` is a provisional value until the controller reports the Work offset ("The Box Rig is handled in Work coordinates"). Projects saved with the former defaults (0…1200 / offset [−600,−1300,−600], or Y −900) are replaced with the new defaults by `migrateAddsubData` (values the user edited are not touched). The Plan panel and the jog range follow this too.
+- If the firmware's INFO and the pixel counts disagree, the LED panel shows an error.
+### Exhibit screens (§15)
+- `/exhibit.html`. `?screen=a` (loop playback, broadcasts the playback position over BroadcastChannel) / `?screen=b` (grid) / neither = both side by side. The folder handle lives in IndexedDB, `project.json` is polled every 4 s. Monospace throughout (Fira Code).
+- **Screen A is "all takes"**: shots from every layer (main, test, replay, park) plus the failed frames in `_trash`, ordered **by capture time**, **converted to MP4 in the browser with WebCodecs (H.264) + mp4-muxer** and looped smoothly in a `<video loop>` (the equivalent of ffmpeg with no native dependency). The video is cached in OPFS (keyed by a signature of the take list); when new takes arrive it is rebuilt in the background, at most once every 10 minutes. While encoding, or where WebCodecs is missing, it plays by swapping the `_lv` images. The playback position (video time → take index) is broadcast to screen B.
+- **Screen B**: a split grid (FRAME = metadata of the take now showing: number, capture time, layer name / discarded take, exposure, k, rig axes; SEQUENCE; QR for the DEVLOG; LIVE VIEW (the large pane at the upper right); BOX RIG / MILL coordinates; G-CODE). The header shows `● LIVE / ○ OFFLINE` (shooting machine connection).
+- **A→B sync (2026-09-28)**: A sends `{index, filename}` over BroadcastChannel (on change + a heartbeat every second), and B matches it against its own list **by filename** (`store.syncTo`). The two windows can hold different versions of project.json (right after a take is added, A is still playing a video encoded from the old list), so with the index alone they drift as soon as the main layer gains one frame. A also converts time → take with "the take list at encode time" (`videoFrames`) before matching against the current list. "Open A and B on two screens" opens with `noopener` (a same-origin popup shares the opener's renderer = the same main thread, so B's WebGL/decoding stalls A's video). `?relay=` / `?opfs=` carry over to the new window.
+- **Load of the G-CODE pane (2026-09-28)**: previously, every time A advanced at 18fps B fetched that NC → parsed it on the main thread → made it deep reactive with `ref()` (segments of tens of thousands of elements behind Proxies) → rebuilt the geometry, dropping tens of ms per frame. Now `toolpath.worker.ts` parses in a Worker and returns Float32Arrays in three.js axes (transferable), `toolpathParser.ts` keeps an LRU(60) cache keyed by path, the Pane receives it in a `shallowRef`, and swaps are **throttled to 400 ms** (leading + trailing). The progress highlight during a cut only rewrites the color attribute (`setSent`). Measured (vice-tests, Playwright): running takes at 18fps, 12 file swaps in 12 s, rAF 60fps, 0 longtasks.
+- **Choosing and restoring the source (2026-09-28)**: on startup it looks for a relay (**treated as a relay only when `/api/status` is JSON and has `capture`** — vite dev returns index.html with 200 for any path, so in dev it used to always count as a relay and neither `?opfs=` nor the remembered folder worked); if `sourcePref` in `localStorage` is `dir` the folder handle in IndexedDB wins, otherwise relay → `?opfs=` → remembered folder. If a relay is found, live state is subscribed to whatever the source (picking a folder does not drop the relay). "Use relay instead" in Setup switches back. In the `prompt` state after a restart, the first click / key on the page calls `requestPermission` (no need to find a button). Choosing Chrome's "Allow on every visit" makes it unnecessary from then on (Chrome 122+, offered on the re-prompt for a handle restored from IndexedDB). `navigator.storage.persist()` is also requested.
 
-### 展示画面（§15）
-- `/exhibit.html`。`?screen=a`（ループ再生、BroadcastChannel で再生位置を配信）/ `?screen=b`（グリッド）/ 無指定で並列表示。フォルダハンドルは IndexedDB、`project.json` を 4 秒ポーリング。全体モノスペース（Fira Code）。
-- **画面 A は「全テイク」**: 全レイヤー（本編・テスト・再演・park）のショットと `_trash` のミスコマを **撮影日時順**に並べ、ブラウザ内で **WebCodecs（H.264）+ mp4-muxer で MP4 に変換**して `<video loop>` で滑らかにループ再生する（ffmpeg 相当をネイティブ依存なしで）。動画は OPFS にキャッシュ（テイク一覧の署名がキー）、新しいテイクが増えると 10 分に 1 回を上限にバックグラウンドで作り直す。エンコード中や WebCodecs が無い環境は `_lv` の画像差し替えで再生。再生位置（動画時間 → テイク index）を画面 B に配信。
-- **画面 B**: 分割グリッド（FRAME = 今映っているテイクのメタデータ: 番号・撮影日時・レイヤー名 / 破棄テイク・露出・k・リグ軸、SEQUENCE、DEVLOG の QR、LIVE VIEW（上段右の大区画）、BOX RIG / MILL の座標、G-CODE）。ヘッダに `● LIVE / ○ OFFLINE`（撮影機の接続）。
-- **A→B の同期（2026-09-28）**: A は BroadcastChannel に `{index, filename}` を流し（変化時 + 1 秒ごとの heartbeat）、B は **ファイル名で**自分の一覧に照合する（`store.syncTo`）。2 窓は project.json の版が違い得る（テイク追加直後、A が古い一覧でエンコードした動画を再生中）ので index だけだと本編に 1 コマ増えた時点でずれる。A 側も動画を「エンコード時のテイク一覧」（`videoFrames`）で時間→テイクに直してから現一覧に照合する。「Open A and B on two screens」は `noopener` で開く（同一オリジンの popup は opener と同じレンダラ = 同じメインスレッドを共有し、B の WebGL/デコードが A の動画を止めるため）。`?relay=` / `?opfs=` は新窓に引き継ぐ。
-- **G-CODE 区画の負荷（2026-09-28）**: 以前は A が 18fps で進むたびに B がその NC を fetch → メインスレッドで parse → `ref()` で deep reactive 化（数万要素の segments が Proxy 越しになる）→ geometry 再構築、で毎コマ数十 ms 落ちていた。今は `toolpath.worker.ts` が Worker で parse して three.js 軸の Float32Array（transferable）を返し、`toolpathParser.ts` が path キーで LRU(60) キャッシュ、Pane は `shallowRef` で受け、差し替えは **400 ms スロットル**（leading + trailing）。切削中の進捗ハイライトは色属性の書き換えだけ（`setSent`）。実測（vice-tests、Playwright）: 18fps でテイクを流して 12 s に 12 ファイル差し替え、rAF 60fps、longtask 0。
-- **ソースの選択と復元（2026-09-28）**: 起動時は relay を探し（**`/api/status` が JSON で `capture` を持つ時だけ relay と見なす** — vite dev は任意パスに index.html を 200 で返すので、以前は dev で常に relay 扱いになり `?opfs=` も記憶フォルダも効かなかった）、`localStorage` の `sourcePref` が `dir` なら IndexedDB のフォルダハンドルを優先、無ければ relay → `?opfs=` → 記憶フォルダ。relay が見つかれば live 状態はどのソースでも購読する（フォルダを選んでも relay を切らない）。Setup の「Use relay instead」で戻せる。再起動後の `prompt` 状態はページ上の最初の click / key で `requestPermission` を呼ぶ（ボタンを探さなくてよい）。Chrome の "Allow on every visit" を選べば以後不要（Chrome 122+、IndexedDB から復元したハンドルの再プロンプトで出る）。`navigator.storage.persist()` も要求。
+### Pausing screen A (2026-09-29)
+- **Space pauses / resumes screen A**. The key is taken by `Exhibit.vue` (in any window), which sends `{type: 'toggle-pause'}` on BroadcastChannel `koma-exhibit`, and `ScreenA.vue` receives it (it also reaches another BroadcastChannel instance in the same window, so the path is the same whether pressed in the side-by-side, A-only or B-only window). Space while an input / button in Setup has focus belongs to that control.
+- While paused, the `<video>` is paused and the image fallback stops advancing. The heartbeat announce continues, so screen B stays on that frame. The counter shows `❙❙ paused`.
+- **Resumes by itself after 5 minutes** (`PAUSE_TIMEOUT`). Forgetting to resume does not leave the exhibit frozen.
+- The video is not swapped while paused (it would jump to the start): `ensureVideo` does nothing, and an encode in progress that finishes is put in `pendingVideo` and switched in on resume.
+- The ambient sound is not stopped (a loop independent of the picture).
+- Verified (Playwright, vice-tests in OPFS): pause / resume with both the image fallback and the video, pausing from the B window and resuming from the A window, B stopping on the same frame. The 5-minute auto-resume and an encode finishing while paused are unverified.
 
-### 画面 A の一時停止（2026-09-29）
-- **Space で画面 A を停止 / 再開**。キーを受けるのは `Exhibit.vue`（どのウィンドウでも）で、BroadcastChannel `koma-exhibit` に `{type: 'toggle-pause'}` を流し、`ScreenA.vue` が受ける（同じウィンドウの別 BroadcastChannel インスタンスにも届くので、並列表示・A 単独・B 単独のウィンドウのどれで押しても同じ経路）。Setup の input / button にフォーカスがあるときの Space はそのコントロールのもの。
-- 停止中は `<video>` を pause、画像フォールバックはコマ送りを止める。heartbeat の announce は続くので画面 B はそのコマのまま。カウンタに `❙❙ paused`。
-- **5 分で自動再開**（`PAUSE_TIMEOUT`）。止めたまま忘れても展示が固まったままにならない。
-- 停止中は動画を差し替えない（頭に飛ぶので）: `ensureVideo` は何もしない、進行中のエンコードが終わったら `pendingVideo` に置いて再開時に切り替える。
-- 環境音は止めない（映像と独立のループ）。
-- 確認済（Playwright、OPFS の vice-tests）: 画像フォールバック / 動画の両方で停止・再開、B のウィンドウから止めて A のウィンドウから再開、B が同じコマで止まる。5 分の自動再開と、停止中にエンコードが終わる場合は未確認。
+### Ambient sound on screen A (2026-09-28)
+- **(2026-11-29) Raised the loop by 10 dB** at the user's request: now encoded with `-af volume=-6.6dB` → −23.8 LUFS integrated, true peak −6.5 dBFS (the Setup slider was already at 100 %, so the file itself had to get louder; the slider on the exhibit machine now only turns it down). Same filename. This supersedes the −16.6 dB / −33.8 LUFS figures in the next bullet.
+- **(2026-11-26) Replaced the audio**: a loop remade for the exhibit, `public/sound/exhibit-loop.mp3` (source `10_addsub/src/audio/recursions_for-exhibit.wav`, 4:06, 320 kbps). **Loudness is matched to the previous stem**: integrated (`I:` of `ffmpeg -af ebur128`) was −33.8 LUFS for the old one / −17.2 LUFS for the new wav, so it is encoded with `-af volume=-16.6dB` (result −33.8 LUFS, peak −16.4 dBFS). The volume in Setup on the exhibit machine can stay as it is. If the wav is remade, export with the same gain. The filename was changed to make sure caches are bypassed. What follows is the record of the previous stem.
+- A stem with **only the click/percussion component** extracted from the Max Cooper track, `public/sound/exhibit-clicks.mp3` (4:59, 320 kbps, peak −3.9 dB / mean −37 dB; sparse, so quiet), is looped with `<audio loop>` in the window that carries screen A (`?screen=a` and the both-screens view). `src/exhibit/sound.ts` (`useExhibitSound`), On/Off and volume in Setup of Exhibit.vue (localStorage `exhibit.sound.*`, per exhibit machine), `?mute` forces silence. Not synced to the picture (independent loop).
+- autoplay: the kiosk Chrome starts with `--autoplay-policy=no-user-gesture-required`, so it plays immediately. Where it is blocked, Setup shows "autoplay blocked" and it starts on the first click / key on the page (both paths verified in headless Chromium).
+- **Silent while a display is disconnected (2026-10-02)**: while fewer displays are connected than `?displays=<n>` in the URL (the number of displays the exhibit uses; `kiosk.mjs` appends the count of `KOMA_EXHIBIT_SCREENS` entries (`-` counts too)), the sound stops, and resumes from where it was when they return. So the sound does not keep playing alone on nights when the projectors are off. Detection is the in-page Window Management API (`screens.length` of `getScreenDetails()` and `screenschange`). Read only when the permission is `granted` (the kiosk grants it; no prompt is shown). Without the permission or without `?displays`, it plays as before. On load, the displays are checked before playing. The sound section of Setup shows "silent while a display is disconnected".
+  - Checked with a mock (`getScreenDetails` replaced, 2 → 1 → 0 → 2 displays, loading with 1 display, no `?displays`). **Unverified on real hardware**: whether macOS sees the display as "disconnected" when a projector is powered off (it does not disconnect if an HDMI splitter or the like holds the EDID), and how many displays Chrome reports when there are 0 (if it returns one dummy display, the single-display `ab` setup is not muted; the two-display `a,b` setup is muted since 1 < 2). An exhibit screen opened by hand (without the kiosk) behaves the same if `&displays=2` is added to the URL.
+- How it was extracted (to reproduce): 4 stems with `demucs -n htdemucs -d mps --mp3` → `other` passed through librosa's HPSS (`margin=(1.0, 3.0)`), keeping only the percussive side. The clicks were the percussive part of other, not the drums stem. demucs is `pipx install --python python3.11 demucs` + `pipx inject demucs numpy librosa soundfile` (torch does not work on Python 3.14).
 
-### 画面 A の環境音（2026-09-28）
-- **（2026-11-26）音源を差し替えた**: 展示用に作り直したループ `public/sound/exhibit-loop.mp3`（元は `10_addsub/src/audio/recursions_for-exhibit.wav`、4:06、320 kbps）。**ラウドネスは以前のステムに揃えてある**: integrated（`ffmpeg -af ebur128` の `I:`）で旧 −33.8 LUFS / 新しい wav −17.2 LUFS だったので、エンコード時に `-af volume=-16.6dB`（結果 −33.8 LUFS、ピーク −16.4 dBFS）。展示機の Setup の音量はそのままでよい。wav を作り直したら同じゲインで書き出す。ファイル名を変えたのはキャッシュを確実に外すため。以下は以前のステムの記録。
-- Max Cooper のトラックから **クリック/パーカッション成分だけ**を抜いたステム `public/sound/exhibit-clicks.mp3`（4:59、320 kbps、ピーク −3.9 dB / 平均 −37 dB。疎な音なので静か）を、画面 A が載っている窓（`?screen=a` と両方表示）で `<audio loop>` ループ再生する。`src/exhibit/sound.ts`（`useExhibitSound`）、Exhibit.vue の Setup に On/Off と音量（localStorage `exhibit.sound.*`、展示機ごと）、`?mute` で強制無音。映像との同期はしない（独立ループ）。
-- autoplay: キオスク Chrome は `--autoplay-policy=no-user-gesture-required` で起動するので即再生。ブロックされる環境では Setup に "autoplay blocked" と出て、ページ上の最初の click / key で始まる（headless Chromium で両経路確認済み）。
-- **ディスプレイが外れている間は無音（2026-10-02）**: URL の `?displays=<n>`（展示が使うディスプレイの数。`kiosk.mjs` が `KOMA_EXHIBIT_SCREENS` の枚数（`-` も数える）を付ける）より、つながっているディスプレイが少ない間は音を止め、戻ったら続きから鳴らす。プロジェクターを落とした夜に音だけ鳴り続けないため。判定はページ内の Window Management API（`getScreenDetails()` の `screens.length` と `screenschange`）。権限が `granted` のときだけ読む（kiosk が付与。プロンプトは出さない）。権限が無い・`?displays` が無いときは従来どおり鳴る。読み込み時は先にディスプレイを確かめてから再生する。Setup の音の欄に「silent while a display is disconnected」。
-  - 確認はモック（`getScreenDetails` を差し替えて 2 → 1 → 0 → 2 枚、1 枚の状態で読み込み、`?displays` 無し）。**実機では未確認**: プロジェクターの電源を切ったとき macOS がディスプレイを「外れた」と見るか（HDMI の分配器などが EDID を保持すると外れない）、ディスプレイが 0 枚のとき Chrome が何枚と報告するか（仮のディスプレイを 1 枚返すなら、`ab` 1 枚構成では消音されない。`a,b` の 2 枚構成なら 1 < 2 で消音される）。手で開いた展示画面（kiosk を使わない）は URL に `&displays=2` を足せば同じ。
-- 抜き出し方（再現用）: `demucs -n htdemucs -d mps --mp3` で 4 ステム → `other` を librosa の HPSS（`margin=(1.0, 3.0)`）で percussive 側だけ取ったもの。drums ステムではなく other の percussive がクリックだった。demucs は `pipx install --python python3.11 demucs` + `pipx inject demucs numpy librosa soundfile`（Python 3.14 は torch 不可）。
+### Notes on hardening the exhibit screens (2026-09-28)
+- **Screen A's `<video>`/`<img>` are absolutely positioned + `object-fit: cover`** (user's decision). Previously `height:100%` inside the grid could not resolve against an auto row, and the 3:2 video took its height from its width and overflowed at the bottom (measured 1066 px tall in a 1600×1000 pane).
+- The text cache of `store.readText` is now LRU(100) (screen B reads an NC per displayed frame, so it used to keep every frame's text).
+- koma-relay: an `error` listener per WebSocket (without it one malformed frame takes down Node; survival verified with a probe that sends a reserved opcode), `server.on('error')`, logging of `unhandledRejection`.
+- **Chrome itself crashing (dev, since 2026-09-24)**: `partition_alloc_support.cc: Detected dangling raw_ptr in unretained` in the browser process (a bug detector inside Chrome 153). The dump had a WebUSB thread, and it was sharing the browser with koma proper (Tethr/WebSerial). Reloading exhibit and koma proper 65 times in a separate profile did not reproduce it. The way to isolate it is "open exhibit in a separate profile" (the same setup as the production kiosk).
 
-### 展示画面の堅牢化メモ（2026-09-28）
-- **画面 A の `<video>`/`<img>` は絶対配置 + `object-fit: cover`**（ユーザー指定）。以前は grid 内の `height:100%` が auto 行に対して解決できず、3:2 の動画が幅から高さを取って下にはみ出していた（1600×1000 のペインで縦 1066 px を実測）。
-- `store.readText` のテキストキャッシュを LRU(100) に（画面 B は表示コマごとに NC を読むので、以前は全コマ分を保持し続けた）。
-- koma-relay: WebSocket 毎に `error` リスナー（無いと不正フレーム 1 つで Node ごと落ちる。予約 opcode を送る probe で生存確認済み）、`server.on('error')`、`unhandledRejection` のログ化。
-- **Chrome 自体が落ちる件（dev、2026-09-24〜）**: ブラウザプロセスの `partition_alloc_support.cc: Detected dangling raw_ptr in unretained`（Chrome 153 内部のバグ検出）。ダンプに WebUSB スレッドがあり koma 本体（Tethr/WebSerial）と同居していた。別プロファイルで exhibit と本体を 65 回リロードしても再現せず。切り分けは「exhibit を別プロファイルで開く」（本番のキオスクと同じ構成）。
+### Hand-off to the exhibit machine: koma-relay (2026-09-27)
+The Dropbox sync and folder picker approach was dropped: **a small Node server `dev_modules/koma-relay` runs on the always-on exhibit machine (Mac mini), and koma on the shooting PC is a client that pushes to it**. Without the shooting PC the exhibit machine keeps running on the last pushed copy; with it, live state arrives over the same path. The two are connected directly by Ethernet (link-local + Bonjour, a hostname like `koma-exhibit.local`; a fixed IP is possible as insurance).
 
-### 展示機への受け渡し: koma-relay（2026-09-27）
-Dropbox 同期とフォルダピッカー方式をやめ、**常時稼働する展示機（Mac mini）側に小さな Node サーバー `dev_modules/koma-relay` を置き、撮影 PC の koma はそこへ push する客**にした。撮影 PC が居なくても展示機は最後に push されたコピーで回り続け、居れば同じ経路でライブ状態が届く。2 台は Ethernet 直結（link-local + Bonjour、`koma-exhibit.local` のようなホスト名。保険に固定 IP も可）。
+- **Server** (starts with just `yarn relay`. Defaults = port 7777, display copy `~/koma-exhibit-project`, static serving from the repo's `dist/`. Change with `-- --dir … --port … --static … --token …` or env `KOMA_RELAY_*`. On startup it prints the hostname candidates to enter in koma's popup (`<hostname>.local` and LAN IPv4), prompts for `yarn build` if `dist/exhibit.html` is missing, reports a port conflict as EADDRINUSE explicitly and exits 1, has `--help`): (1) serves the built koma (`dist/`) statically → the kiosk only opens `http://localhost:7777/exhibit.html` (no picker, no permission prompt), (2) `PUT /api/file/<rel>` (atomic via tmp+rename, `X-Mtime` applied as mtime) / `GET /api/manifest` (rel → size,mtime) / `GET /project/<rel>` (ETag = size-mtime, conditional GET), (3) WebSocket `/ws?role=capture|exhibit`: keeps the capture's `{type:'state',topic,data}` and delivers it to every exhibit (replayed in hello to exhibits that connect later), relays `signal` between capture ↔ exhibit, announces a finished push with `file`, liveness monitoring by ping. There is always one capture (a new connection replaces the old one).
+- **koma side `src/stores/relay.ts` (generic)**: the destination is app config (`relay.host` / `relay.port` (default 7777 = `RELAY_DEFAULT_PORT`) / `relay.token`; a setting of the machine, not the project. The old `relay.url` is split into host/port on first run and discarded). `TitleBarRelayConnection` in the title bar (monitor-share icon) has separate host and port fields (the port is prefilled with the default). Pasting a URL like `http://x:8000/` into the host field is split by `normalizeHost()` on confirm (confirm only, because doing it per keystroke eats the `/` of `http://`). `url` is computed (`http://host:port`). The model changes on every keystroke, so the connection watch is debounced 400 ms.
+  - **Pushing the display copy**: on every `project.onSaved` (a new hook fired after `saveProject`), `_lv` (live + `_trash`) and the registered extra files (`previz/frames.json`, `set.json`, referenced G-code, `layerGcode`) are pushed as a diff, `project.json` last. The diff is decided by **tags** (asset id for previews, a `lastModified` stamp for previz) → only for those whose tag changed, **the local stat (size+mtime) is compared with the manifest** and sent if different. After a reload the ids are reassigned, but the stat comparison avoids resending what was already sent (measured: the resync after a reload is only the 4 KB project.json). Full-resolution jpg / RAW are not sent = the exhibit machine's copy is "for display"; backing up the originals is separate.
+  - **Live state publish** (`src/addsub/relayPublish.ts`): `machine:mill` / `machine:rig` (state, mpos, wpos, alarm, streamProgress; throttled 100 ms), `sequence` (running, step, message, progress, filmLift, captureFrame, **cutting = {frame, path, index, total}**). `sequence.cutting` is set by `stepCut` only during `mill.stream`.
+  - **Per-project sharing (2026-11-03, `project.exhibitSync`, default off)**: after an accident where opening a different project synced it to the exhibit machine. Toggled with "Share this project" in the relay popup and saved in project.json (old files without the field are off). While off, what stops: the push of the display copy, the WebRTC cast (closed the moment it is turned off; turning it back on sends an offer to the screens that were waiting), and the contents of `sequence` (published empty, and the screens fall back to the display copy). The connection itself, the `machine:*` / `project` state and control stay alive (for phone jog and Houdini's Send Plans), so machine coordinates and **the project name and layer names arrive on the `project` topic** (exhibit does not display them). The copy already on the exhibit machine is not deleted. If the project changes mid-sync, the remaining PUTs are aborted (`assertStillShared` in `syncOnce`). assembling-anew is on.
+- **Live view = WebRTC**: what is sent is not the camera's raw video but **a cast of the Preview panel** (`src/stores/previewCast.ts`, "Preview cast" below). One RTCPeerConnection per exhibit `want-live` (`iceServers: []`; direct connection, so host candidates only). `degradationPreference: 'maintain-resolution'`, `maxBitrate 6 Mbps`, `contentHint 'detail'`. When the stream is replaced, `replaceTrack` (no renegotiation).
+- **exhibit side**: `source.ts` (`HttpSource` = the relay's `/project/`, `DirSource` = the previous folder/OPFS), `relay.ts` (WS subscription + WebRTC answerer). On startup it decides in the order `?relay=<url>` → probing `/api/status` on the same origin → `?opfs=` → the folder in IndexedDB. The `file` notice of a finished push re-reads `project.json` immediately (the 4 s polling is insurance). In development, `exhibit.html?relay=http://localhost:7799` (CORS allowed).
+- Verified (2026-09-27, with a mock and canvas.captureStream): connection, push (new / deleted → `_trash` / no resend after reload), state delivery over WS, WebRTC offer / replace / stop, the kiosk path (auto-detected from the `exhibit.html` the relay serves). Real camera and real direct Ethernet: not yet.
+- **Build**: a `publicWithoutDevLinks` plugin in vite.config (`copyPublicDir:false` + its own copy) keeps `public/_dev-*` (development symlinks) out of dist. It prevents a 1.2 GB test project from ending up in dist / the build failing on a dangling link.
+- `exhibit.html` loads Google Fonts from the CDN, so if the museum LAN has no outbound access, self-host Fira Code.
 
-- **サーバー** (`yarn relay` だけで起動。既定 = port 7777、表示用コピー `~/koma-exhibit-project`、静的配信は repo の `dist/`。変更は `-- --dir … --port … --static … --token …` か env `KOMA_RELAY_*`。起動時に koma のポップアップに入れるホスト名候補（`<hostname>.local` と LAN IPv4）を表示、`dist/exhibit.html` が無ければ `yarn build` を促す、ポート衝突は EADDRINUSE を明示して exit 1、`--help` あり): (1) ビルド済み koma（`dist/`）を静的配信 → キオスクは `http://localhost:7777/exhibit.html` を開くだけ（ピッカー・権限プロンプト無し）、(2) `PUT /api/file/<rel>`（tmp+rename で原子的、`X-Mtime` を mtime に反映）/ `GET /api/manifest`（rel → size,mtime）/ `GET /project/<rel>`（ETag = size-mtime、条件付き GET）、(3) WebSocket `/ws?role=capture|exhibit`: capture の `{type:'state',topic,data}` を保持して全 exhibit に配信（後から繋いだ exhibit にも hello で再生）、`signal` を capture ↔ exhibit で中継、`file` で push 完了を通知、ping で死活監視。capture は常に 1 本（新しい接続が古いのを置き換える）。
-- **koma 側 `src/stores/relay.ts`（汎用）**: 接続先は app config（`relay.host` / `relay.port`（既定 7777 = `RELAY_DEFAULT_PORT`）/ `relay.token`、プロジェクトでなく機械の設定。旧 `relay.url` は初回にホスト/ポートへ分割して破棄）。タイトルバーの `TitleBarRelayConnection`（モニタ共有アイコン）はホスト欄とポート欄が別（ポートは既定値入り）。ホスト欄に `http://x:8000/` のような URL を貼っても confirm 時に `normalizeHost()` が分割する（keystroke 毎にやると `http://` の `/` が消えるので confirm 時のみ）。`url` は computed（`http://host:port`）。入力は keystroke 毎に model が変わるので接続 watch は 400 ms debounce。
-  - **表示用コピーの push**: `project.onSaved`（`saveProject` 後に発火する新フック）ごとに、`_lv`（live + `_trash`）と登録された extra files（`previz/frames.json`・`set.json`・参照 G-code・`layerGcode`）を差分 push、最後に `project.json`。差分判定は **タグ**（プレビューはアセット id、previz は `lastModified` スタンプ）→ タグが変わったものだけ **ローカル stat（size+mtime）と manifest を比較**して違えば送る。リロード後は id が振り直されるが stat 比較で既送分は送らない（実測: 再読込後の再同期は project.json 4 KB のみ）。フル解像 jpg / RAW は送らない = 展示機のコピーは「表示用」、原本のバックアップは別途。
-  - **ライブ状態 publish**（`src/addsub/relayPublish.ts`）: `machine:mill` / `machine:rig`（state・mpos・wpos・alarm・streamProgress、100 ms スロットル）、`sequence`（running・step・message・progress・filmLift・captureFrame・**cutting = {frame, path, index, total}**）。`sequence.cutting` は `stepCut` が `mill.stream` の間だけ立てる。
-  - **プロジェクトごとの共有（2026-11-03、`project.exhibitSync`、既定 off）**: 別のプロジェクトを開いたら展示機へ同期されてしまった事故から。relay のポップアップの「Share this project」で切り替え、project.json に保存される（フィールドの無い旧ファイルは off）。off のあいだ止まるのは、表示用コピーの push、WebRTC のキャスト（切った瞬間に閉じ、on に戻すと待っていた画面へ offer）、`sequence` の中身（空で publish し、画面は表示用コピーに戻る）。接続自体と `machine:*` / `project` の state、control は生きている（スマホのジョグ、Houdini の Send Plans のため）ので、機械の座標と**プロジェクト名・レイヤー名は `project` topic で届く**（exhibit は表示しない）。展示機に既にあるコピーは消さない。同期の途中でプロジェクトが変わったら、以後の PUT を打ち切る（`syncOnce` の `assertStillShared`）。assembling-anew は on。
-- **ライブビュー = WebRTC**: 送るのはカメラの生映像ではなく **Preview パネルのキャスト**（`src/stores/previewCast.ts`、下の「Preview のキャスト」）。exhibit の `want-live` ごとに RTCPeerConnection を 1 本（`iceServers: []`、直結なので host candidate のみ）。`degradationPreference: 'maintain-resolution'`、`maxBitrate 6 Mbps`、`contentHint 'detail'`。stream が差し替わったら `replaceTrack`（再ネゴ無し）。
-- **exhibit 側**: `source.ts`（`HttpSource` = relay の `/project/`、`DirSource` = 従来のフォルダ/OPFS）、`relay.ts`（WS 購読 + WebRTC answerer）。起動時 `?relay=<url>` → 同一オリジンの `/api/status` 探査 → `?opfs=` → IndexedDB のフォルダ、の順で決める。push 完了の `file` 通知で即 `project.json` を読み直す（4 秒ポーリングは保険）。開発時は `exhibit.html?relay=http://localhost:7799`（CORS 許可済み）。
-- 検証済（2026-09-27、mock と canvas.captureStream で）: 接続・push（新規/削除→`_trash`/リロード後の無再送）・WS の状態配信・WebRTC のオファー/差し替え/停止・キオスク経路（relay が配る `exhibit.html` から自動検出）。実カメラ・実 Ethernet 直結は未。
-- **ビルド**: `public/_dev-*`（開発用シンボリックリンク）を dist にコピーしないよう vite.config に `publicWithoutDevLinks` プラグイン（`copyPublicDir:false` + 自前コピー）。1.2 GB のテストプロジェクトが dist に入る/ダングリングでビルドが落ちるのを防ぐ。
-- `exhibit.html` は Google Fonts を CDN から読むので、館内 LAN に外向きが無い場合は Fira Code を self-host する。
+**Setting up the exhibit machine (from a bare macOS, git workflow)** — user's wish: since it gets small revisions often, keep the repo on the exhibit machine too and update with `git pull`.
 
-**展示機のセットアップ（macOS 素の状態から、git 運用）** — ユーザー希望: ちょこちょこ改修するので展示機にも repo を置いて `git pull` で更新する。
+1. Node.js: install the LTS `.pkg` from https://nodejs.org (`/usr/local/bin/node`). yarn is `sudo npm i -g yarn` (this repo is yarn classic 1.x). For git, typing `git` in the terminal brings up the Command Line Tools install dialog; install it from there.
+2. GitHub auth: `dev_modules/ws-fanout` is private, so enter the user name + a Personal Access Token (repo read) at `git clone`. macOS git stores it in osxkeychain, so once is enough.
+3. `git clone --recursive -b addsub https://github.com/baku89/koma ~/koma && cd ~/koma && yarn install && yarn build` (`yarn install` also downloads the electron binary, so it takes a few minutes).
+4. `sh dev_modules/koma-relay/exhibit-machine/install-launchd.sh --kiosk` (have Chrome installed). At login **both the relay and the exhibit screens** start, and are restarted if they die. Logs are `~/Library/Logs/koma-relay.log` / `koma-exhibit-kiosk.log`. Without `--kiosk` only the relay; `--remove` unregisters both (and quits Chrome). **Do not use sudo** (root has no `gui/0` domain, giving "Domain does not support specified action", and the plist is left owned by root. The "Permission denied" that follows is fixed with `sudo chown -R $(id -un) ~/Library/LaunchAgents`). Run it as the user logged in on the screen.
+   - The exhibit screens are `exhibit-machine/kiosk.mjs` ("Auto-starting the exhibit screens" below). Displays are taken from the left; by default the 1st = screen A, the 2nd = screen B. For the reverse, `KOMA_EXHIBIT_SCREENS=b,a sh …/install-launchd.sh --kiosk` (left/right follows the order in System Settings > Displays > Arrange).
+   - Changed by environment variables (**the `KOMA_*` given at install time are written into the plist**; run it again to change them): `KOMA_RELAY_DIR` (where the display copy lives, default `~/koma-exhibit-project`), `KOMA_RELAY_PORT` (7777), `KOMA_RELAY_TOKEN`, `KOMA_EXHIBIT_SCREENS`.
+   - The previous manual way of putting it on two screens (start Chrome normally and use "Open A and B on two screens" at `http://localhost:7777/exhibit.html?setup`) is still there.
+5. macOS side: set "Local hostname" in System Settings > General > Sharing to `koma-exhibit` (→ `koma-exhibit.local`). If the firewall is on, the first run asks whether to allow incoming connections for node; allow it. Energy: display/computer sleep "Never", "Start up automatically after a power failure" ON. Automatic login in Users > Login Options.
+6. koma on the shooting PC: `koma-exhibit.local` in the host field of the relay popup in the title bar (leave the port at the default 7777; if a token was set, the same string). The same over Wi-Fi (be on the same SSID; on Wi-Fi that does not pass mDNS, use the Mac mini's IP directly; check with `ipconfig getifaddr en0`).
+7. Updating: on the exhibit machine `cd ~/koma && git pull && git submodule update --init --recursive && yarn install && yarn build`. The relay just re-reads the dist it serves, so no restart is needed (only when the relay itself was changed: `launchctl kickstart -k gui/$(id -u)/com.baku89.koma-relay`). For Chrome, cmd+R on each screen, or `launchctl kickstart -k gui/$(id -u)/com.baku89.koma-exhibit-kiosk` (restarts Chrome as a whole).
 
-1. Node.js: https://nodejs.org の LTS `.pkg` を入れる（`/usr/local/bin/node`）。yarn は `sudo npm i -g yarn`（この repo は yarn classic 1.x）。git はターミナルで `git` と打つと Command Line Tools の導入ダイアログが出るのでそれで入れる。
-2. GitHub 認証: `dev_modules/ws-fanout` は private なので `git clone` 時に user 名 + Personal Access Token（repo 読み取り）を入れる。macOS の git は osxkeychain に保存するので 1 回で済む。
-3. `git clone --recursive -b addsub https://github.com/baku89/koma ~/koma && cd ~/koma && yarn install && yarn build`（`yarn install` は electron のバイナリも落とすので数分）。
-4. `sh dev_modules/koma-relay/exhibit-machine/install-launchd.sh --kiosk`（Chrome を入れておく）。login 時に **relay と展示画面の両方**が立ち上がり、落ちたら再起動される。ログは `~/Library/Logs/koma-relay.log` / `koma-exhibit-kiosk.log`。`--kiosk` 無しなら relay だけ、`--remove` で両方解除（Chrome も終了）。**sudo は付けない**（root には `gui/0` ドメインが無く「Domain does not support specified action」になり、plist が root 所有で残る。その後の「Permission denied」は `sudo chown -R $(id -un) ~/Library/LaunchAgents` で直す）。画面にログインしているユーザーで実行する。
-   - 展示画面は `exhibit-machine/kiosk.mjs`（下の「展示画面の自動起動」）。ディスプレイを左から順に取り、既定は 1 枚目 = 画面 A、2 枚目 = 画面 B。逆なら `KOMA_EXHIBIT_SCREENS=b,a sh …/install-launchd.sh --kiosk`（左右は システム設定 > ディスプレイ > 配置 の並び）。
-   - 環境変数で変更（**インストール時に付けた `KOMA_*` が plist に書き込まれる**。変えるときはもう一度実行）: `KOMA_RELAY_DIR`（表示用コピーの置き場、既定 `~/koma-exhibit-project`）、`KOMA_RELAY_PORT`（7777）、`KOMA_RELAY_TOKEN`、`KOMA_EXHIBIT_SCREENS`。
-   - 手で 2 面に出す従来の方法（Chrome を普通に起動して `http://localhost:7777/exhibit.html?setup` の「Open A and B on two screens」）も残っている。
-5. macOS 側: システム設定 > 一般 > 共有 の「ローカルホスト名」を `koma-exhibit` に（→ `koma-exhibit.local`）。ファイアウォールが有効なら初回に node の受信許可を聞かれるので許可。省エネルギー: ディスプレイ/コンピュータのスリープを「しない」、「停電後に自動的に起動」を ON。ユーザ > ログインオプションで自動ログイン。
-6. 撮影 PC の koma: タイトルバーの relay ポップアップのホスト欄に `koma-exhibit.local`（ポートは既定 7777 のまま。token を付けたなら同じ文字列）。Wi-Fi 経由でも同じ（同じ SSID にいること。mDNS を通さない Wi-Fi なら Mac mini の IP を直接。`ipconfig getifaddr en0` で確認）。
-7. 更新: 展示機で `cd ~/koma && git pull && git submodule update --init --recursive && yarn install && yarn build`。relay は配信する dist を読み直すだけなので再起動不要（relay 自体を直したときだけ `launchctl kickstart -k gui/$(id -u)/com.baku89.koma-relay`）。Chrome は各画面で cmd+R、または `launchctl kickstart -k gui/$(id -u)/com.baku89.koma-exhibit-kiosk`（Chrome ごと立ち上げ直す）。
+**Auto-starting the exhibit screens (2026-10-02, `exhibit-machine/kiosk.mjs` + `kiosk.sh`)** — just turning on the projectors in the morning and booting the Mac mini puts it full-screen on both screens.
+- Launches one Chrome (profile `~/Library/Application Support/koma-exhibit-chrome`, `--kiosk`) and **places the windows through the DevTools protocol (`--remote-debugging-port=9333`, localhost only)**: opens the 2nd window with `Target.createTarget({newWindow})`, reads the displays with `getScreenDetails()` (pre-granted with `Browser.grantPermissions`), and moves each to its display with `Browser.setWindowBounds` and makes it fullscreen. No macOS permission dialog and no click needed.
+  - Why both windows are in one profile: screen B follows screen A over BroadcastChannel, so separate profiles would not sync. The Chrome command line (`--window-position`) can place only the first window.
+- Rechecked every 5 seconds: a display appeared later (projector turned on after the Mac), a window was closed, fullscreen was exited → reopen and re-place. Right after startup it waits up to 20 seconds for all displays to be present (Chrome sometimes reports only one right after launch).
+- On startup it waits until the relay returns the page. When Chrome quits the script exits too, and launchd (KeepAlive) restarts the whole thing. While Chrome is running, `caffeinate -dis` prevents sleep.
+- `KOMA_EXHIBIT_SCREENS`: from the leftmost display, `a` / `b` / `ab` (both on one) / `-` (do not use that display). Example: a desk monitor + 2 projectors is `-,a,b`.
+- **A mouse pointer left resting (2026-11-26)**: if the pointer was resting at the top edge of the screen after auto-start, macOS kept the menu bar and title bar lowered over the full-screen window, and the "⚙ SETUP" at the top left was showing too. (1) In its 5-second recheck `kiosk.mjs` reads the pointer position (JXA `CGEventGetLocation`), and **if it has rested within the top 8 px of any display for one check**, moves it to the center of the first exhibit screen (`CGWarpMouseCursorPosition`; no accessibility permission needed). Right after making a window fullscreen it moves it without waiting. A mouse that is being moved is left alone. (2) The SETUP button on the exhibit page appears only when **the mouse actually moves** into the top-left 80 px, and disappears after 3 seconds at rest (Chrome sends mousemove when the page underneath changes even if the pointer does not move). The S key and `?setup` work as before. **Unverified**: on the exhibit machine, whether the menu bar actually retracts after the warp (a warp emits no mouse event; on the development machine only reading the position and the warp succeeding were verified).
+- Settings (Setup via the S key, ambient sound volume, etc.) and the OPFS video cache live in this profile. It is separate from the everyday Chrome, so they must be entered again the first time.
+- Requires Node 22 or later (built-in WebSocket; no dependency packages).
+- **The service worker accident (2026-10-02, "one side white, one side black" on the exhibit machine)**: koma's PWA service worker (vite-plugin-pwa) returns `index.html` for navigations that do not exactly match the precache. `exhibit.html?screen=a` has a query and does not match, so **the 2nd time it is opened in the same profile, the koma main page is returned, fails to start, and goes blank white** (the first time is fine because there is no service worker yet; `jog.html?machine=` is the same). Two countermeasures: (1) `workbox.navigateFallbackDenylist` in `vite.config.ts` lets `exhibit.html` / `jog.html` / `/api/` / `/project/` / `/ws` through to the network (**needs a fresh `yarn build`**), (2) on every startup `kiosk.mjs` removes the service worker with `Storage.clearDataForOrigin` (`service_workers,cache_storage`, sent to the page session; Internal error on the browser session) and reloads the open exhibit windows without cache = right after startup the relay's latest build always shows.
+  - The getScreenDetails permission uses `Browser.setPermission` (changes just one). `Browser.grantPermissions` "denies everything not listed", so it is not used.
+- **`node exhibit-machine/diagnose.mjs`**: how to investigate when the screens do not show. It prints the relay's response and each window's URL, position and contents (element count, video, text), then reloads and lists console / exception / network errors during load.
+- Verified (2026-10-02, 2 screens on the development machine, Chrome 154): A / B show full-screen without toolbars on their displays, B follows A, swapped with `b,a`, closing B + taking A out of fullscreen → recovered within 15 seconds, start / re-register / unregister through launchd. The service worker issue was reproduced on the development machine (on the 2nd load both screens were empty pages with 1 element) → after the fix it shows at startup even with "a profile with the old service worker left + an old dist", and with a new dist it shows through repeated normal reloads. **Unverified: the real projectors on the exhibit machine, the whole run from powering on the Mac → automatic login, and projectors turned on afterwards.**
 
-**展示画面の自動起動（2026-10-02、`exhibit-machine/kiosk.mjs` + `kiosk.sh`）** — 朝プロジェクターを点けて Mac mini を起動するだけで、2 面に全画面で出る。
-- Chrome を 1 つ（プロファイル `~/Library/Application Support/koma-exhibit-chrome`、`--kiosk`）立ち上げ、**DevTools プロトコル（`--remote-debugging-port=9333`、localhost のみ）でウィンドウを置く**: `Target.createTarget({newWindow})` で 2 枚目を開き、`getScreenDetails()`（`Browser.grantPermissions` で許可済みにする）でディスプレイを読み、`Browser.setWindowBounds` で各ディスプレイへ移して fullscreen。macOS の許可ダイアログもクリックも要らない。
-  - 2 枚を 1 プロファイルに置く理由: 画面 B は BroadcastChannel で画面 A に追従するので、プロファイルを分けると同期しない。Chrome のコマンドライン（`--window-position`）で置けるのは最初の 1 枚だけ。
-- 5 秒ごとに見直す: ディスプレイが後から現れた（プロジェクターを Mac より後に点けた）、ウィンドウが閉じられた、全画面を抜けた → 開き直して置き直す。起動直後は全ディスプレイが揃うまで 20 秒まで待つ（Chrome は起動直後に 1 枚しか報告しないことがある）。
-- 起動時は relay がページを返すまで待つ。Chrome が終了したらスクリプトも終了し、launchd（KeepAlive）が全体を立ち上げ直す。Chrome が動いている間は `caffeinate -dis` でスリープを止める。
-- `KOMA_EXHIBIT_SCREENS`: ディスプレイ左から順に `a` / `b` / `ab`（1 枚に両方）/ `-`（そのディスプレイは使わない）。例: 手元モニタ + プロジェクター 2 台なら `-,a,b`。
-- **止まったままのマウスポインタ（2026-11-26）**: 自動起動のあとポインタが画面の上端で止まっていると、macOS が全画面のウィンドウにメニューバーとタイトルバーを下ろしたままにし、左上の「⚙ SETUP」も出ていた。(1) `kiosk.mjs` は 5 秒ごとの見直しでポインタの位置を読み（JXA の `CGEventGetLocation`）、**どれかのディスプレイの上端 8 px に 1 回ぶん止まっていたら**、最初の展示画面の中央へ移す（`CGWarpMouseCursorPosition`。アクセシビリティの許可は要らない）。ウィンドウを全画面にした直後は待たずに移す。動かしている最中のマウスには触らない。(2) 展示ページの SETUP ボタンは、**実際にマウスが動いて**左上 80 px に入ったときだけ出て、3 秒止まると消える（Chrome はポインタが動かなくても、下のページが変わると mousemove を送る）。S キーと `?setup` は従来どおり。**未確認**: 展示機で、warp したあとメニューバーが実際に引っ込むか（warp はマウスイベントを出さない。開発機では位置の読み取りと warp の成功だけ確認）。
-- 設定（S キーの Setup、環境音の音量など）と OPFS の動画キャッシュはこのプロファイルに入る。普段使いの Chrome とは別なので、初回は入れ直し。
-- Node 22 以降が要る（組み込みの WebSocket。依存パッケージ無し）。
-- **service worker の事故（2026-10-02、展示機で「片方が白、片方が黒」）**: koma の PWA service worker（vite-plugin-pwa）は、precache に完全一致しないナビゲーションに `index.html` を返す。`exhibit.html?screen=a` はクエリ付きなので一致せず、**同じプロファイルで 2 回目に開くと koma 本体のページが返って起動に失敗し、真っ白になる**（初回は service worker がまだ無いので正常。`jog.html?machine=` も同じ）。対策は 2 つ: (1) `vite.config.ts` の `workbox.navigateFallbackDenylist` で `exhibit.html` / `jog.html` / `/api/` / `/project/` / `/ws` をネットワークへ通す（**`yarn build` し直しが要る**）、(2) `kiosk.mjs` が起動のたびに `Storage.clearDataForOrigin`（`service_workers,cache_storage`、ページの session に送る。browser session だと Internal error）で service worker を外し、開いている展示ウィンドウをキャッシュ無しで読み直す = 起動直後は必ず relay の最新ビルドが出る。
-  - getScreenDetails の許可は `Browser.setPermission`（1 つだけ変える）。`Browser.grantPermissions` は「指定以外を全部拒否」なので使わない。
-- **`node exhibit-machine/diagnose.mjs`**: 画面が出ないときの調べ方。relay の応答、各ウィンドウの URL・位置・中身（要素数、video、文字）を出し、リロードして読み込み中の console / 例外 / ネットワークのエラーを並べる。
-- 確認済（2026-10-02、開発機の 2 画面、Chrome 154）: A / B が各ディスプレイにツールバー無しの全画面で出る、B が A に追従、`b,a` で入れ替え、B を閉じる + A の全画面を外す → 15 秒以内に復帰、launchd 経由の起動・再登録・解除。service worker の件は開発機で再現（2 回目の読み込みで両画面とも要素 1 個の空ページ）→ 修正後は「古い service worker が残ったプロファイル + 古い dist」でも起動時に出る、新しい dist なら通常のリロードを繰り返しても出る。**未確認: 展示機の実プロジェクター、Mac の電源投入 → 自動ログインからの一連、プロジェクターを後から点けた場合。**
+For machines where Node cannot be installed / a repo is not wanted, the path of building `build/koma-exhibit/` (dist + relay + ws + the same start.sh / kiosk.sh / install-launchd.sh) with `yarn pack:exhibit` (`scripts/pack-exhibit.sh`) and copying it is also kept.
 
-Node を入れられない／repo を置きたくない機械向けには `yarn pack:exhibit`（`scripts/pack-exhibit.sh`）で `build/koma-exhibit/`（dist + relay + ws + 同じ start.sh / kiosk.sh / install-launchd.sh）を作ってコピーする経路も残してある。
+### Preview cast and keeping the last picture (2026-10-01)
+What the exhibit's LIVE VIEW pane shows was changed from "the camera's latest video" to "**what is on the shooting machine's Preview**". The frame being seeked, onion skin (including colored), layer compositing, playback and Preview Zoom show as they are, and live view comes in when on the capture frame.
 
-### Preview のキャストと最後の映像の保持（2026-10-01）
-exhibit の LIVE VIEW 区画に出るのを「カメラの最新映像」から「**撮影機の Preview に出ているもの**」に変えた。シーク中のコマ、オニオンスキン（色付き含む）、レイヤー合成、再生、Preview Zoom がそのまま映り、撮影コマにいるときはライブビューが入る。
+- **Shooting machine side `src/stores/previewCast.ts` (generic)**: Preview is DOM (`<img>`/`<video>` + CSS opacity / blend) and cannot be taken as a stream, so the same composite is drawn to a canvas (project resolution, long side up to 1920), `captureStream()`ed and passed to `relay.setLiveStream()`. `komaAt` mirrors the layer list of `PreviewKoma.vue`, `scene` the stacking order of `Preview.vue` (**when the Preview side changes, change this too**). Each frame is composited offscreen → onto the main canvas with the frame's opacity / tint (multiply → screen). During playback the `PreviewPlayback` canvas is copied as is (`setPlaybackCanvas`).
+- **Not included** in the cast: Hi-Res (always lv), the panel's ZUI pan/zoom, guides (SVG overlay), the progress popup, shoot alerts.
+- It draws only while being watched (`relay.liveViewers > 0`). A still scene is drawn on change + a heartbeat every second (so the picture reaches screens that connect later); with live view in it, up to 30 fps. **In a background tab rAF stops, so it drops to 1 fps** (keep koma on the shooting machine in front).
+- Even without a camera the canvas track exists, so a seeked frame shows without live view.
+- **On blank frames the previous picture is kept (2026-10-01)**: when Preview has nothing to draw (a frame with no shot, the capture frame without live view, passing through those during playback, a frame whose lv is not yet decoded / cannot be resolved), the canvas is not redrawn and the last picture keeps being sent (`hasPicture()` in `previewCast.ts`; the decision is made from the scene's contents, not the pixels). The heartbeat draws the canvas onto itself (so the held picture reaches screens that connect later). The Preview on the shooting machine itself is black as before.
+  - From startup until the first picture appears, no stream is handed to the relay (`offered`). Meanwhile exhibit shows "live view is off on the shooting machine" and the last picture it saved itself (dimmed). When the first picture appears, an offer goes to the screens that were waiting.
+  - Verified (Playwright, test relay, in-memory shots): seeking to an empty frame / the capture frame without live view, passing an empty frame in playback, reloading exhibit while holding, reloading the shooting machine on an empty frame → moving to a frame with a picture. A real camera (whether live view drops at the moment of the shutter) is unverified.
+- **Keeping the last picture (exhibit side `src/exhibit/lastLive.ts`)**: at the moment the stream goes away (shooting machine quit / disconnected), the last frame of the `<video>` is made into a JPEG and put in IndexedDB (`exhibit.lastLive`). It is also saved every 10 seconds while receiving (for exhibit machine restarts / power failures). While there is no stream that picture is shown. It survives a reload of the exhibit machine.
+  - **The held picture is not dimmed and no text is overlaid (2026-10-02, user's decision)**: previously it was shown at 25% opacity with "live view is off… / last picture <date>" overlaid. Now it is shown as is, at the same brightness as while receiving (the shooting machine's connection state is only the header's `● LIVE / ○ OFFLINE`). The "offline / live view is off" text appears only when no picture has ever been received. `Pane.vue` stacks the held `<img>` below and the `<video>` above, and the video is `opacity: 0` until its first frame appears (`hasFrame`, set on `loadeddata`). When the stream disappears, the last frame is held → `srcObject` is removed after waiting for the `<img>` to decode, so no black comes in at the switch. On reconnect too, the held picture stays until the first frame.
+  - Verified (Playwright, test relay + a fake canvas capture): disconnect → the held picture at opacity 1 with no text, the same after reload, back to video on reconnect, 0 frames with nothing showing during disconnect / reconnect.
+- Verified (scratch playwright-core, fake live view, test relay): live / onion skin / colored / seek / zoom / playback / no live view reach exhibit as the same picture as Preview; closing the shooting machine → held; reloading exhibit → held. Real camera and real LAN: not yet.
+- Known: using `exhibit.html?relay=` (cross-origin) in dev, the conditional GET of `project.json` is rejected by the relay's CORS (`If-None-Match` is not in `Access-Control-Allow-Headers`). It does not happen in the kiosk (same origin, served by the relay itself). Not fixed.
 
-- **撮影機側 `src/stores/previewCast.ts`（汎用）**: Preview は DOM（`<img>`/`<video>` + CSS の opacity / blend）で stream として取れないので、同じ合成を canvas（プロジェクト解像度、長辺 1920 まで）に描いて `captureStream()` し、`relay.setLiveStream()` に渡す。`komaAt` が `PreviewKoma.vue` のレイヤー列、`scene` が `Preview.vue` の重ね順の写し（**Preview 側を変えたらここも合わせる**）。コマごとにオフスクリーンで合成 → コマの opacity / tint（multiply → screen）で本体へ。再生中は `PreviewPlayback` の canvas をそのままコピー（`setPlaybackCanvas`）。
-- キャストに**入らないもの**: Hi-Res（常に lv）、パネルの ZUI パン/ズーム、ガイド（SVG overlay）、進捗ポップアップ、shoot alert。
-- 描くのは視聴中（`relay.liveViewers > 0`）だけ。静止シーンは変化時 + 1 秒ごとの heartbeat（後から繋いだ画面にも絵が届く）、ライブビューが入っているときは最大 30 fps。**裏タブでは rAF が止まるので 1 fps に落ちる**（撮影機の koma は前面に）。
-- カメラが無くても canvas の track があるので、ライブビュー無しでもシークしたコマが映る。
-- **空白のコマでは前の絵を保持する（2026-10-01）**: Preview に描くものが無いとき（ショットの無いコマ、ライブビューの無い撮影コマ、再生中にそれらを通るとき、lv をまだ decode できていない / 解決できないコマ）は canvas を描き直さず、最後の絵をそのまま送り続ける（`previewCast.ts` の `hasPicture()`。判定はシーンの中身で行い、画素は見ない）。heartbeat は canvas を自分自身に描いて出す（後から繋いだ画面にも保持中の絵が届く）。撮影機の Preview 自体は従来どおり黒。
-  - 起動してから最初の絵が出るまでは relay に stream を渡さない（`offered`）。その間 exhibit は「live view is off on the shooting machine」と自分で保存した最後の絵（暗め）を出す。最初の絵が出た時点で、待っていた画面に offer が飛ぶ。
-  - 確認済（Playwright、テスト用 relay、メモリ上のショット）: 空のコマ / ライブビュー無しの撮影コマへのシーク、再生で空のコマを通過、保持中に exhibit をリロード、空のコマで撮影機をリロード → 絵のあるコマへ移動。実カメラ（シャッターの瞬間にライブビューが途切れるか）は未確認。
-- **最後の映像の保持（exhibit 側 `src/exhibit/lastLive.ts`）**: stream が無くなる瞬間（撮影機の終了・切断）に `<video>` の最後のフレームを JPEG にして IndexedDB（`exhibit.lastLive`）へ。受信中も 10 秒ごとに保存（展示機の再起動・停電用）。stream が無い間はその絵を出す。展示機をリロードしても残る。
-  - **保持した絵は薄くしない・文字も重ねない（2026-10-02、ユーザー指定）**: 以前は 25% の不透明度で「live view is off… / last picture <日時>」を重ねていた。今は受信中と同じ明るさでそのまま出す（撮影機の接続状態はヘッダの `● LIVE / ○ OFFLINE` だけ）。「offline / live view is off」の文字は、一度も絵を受け取っていないときだけ。`Pane.vue` は保持した `<img>` を下、`<video>` を上に重ね、video は最初のフレームが出るまで `opacity: 0`（`hasFrame`、`loadeddata` で立つ）。stream が消えるときは、最後のフレームを保持 → `<img>` の decode を待ってから `srcObject` を外すので、切り替えで黒が挟まらない。再接続時も最初のフレームまで保持した絵のまま。
-  - 確認済（Playwright、テスト用 relay + canvas の偽 capture）: 切断 → 保持した絵が不透明度 1・文字なし、リロード後も同じ、再接続で映像に戻る、切断 / 再接続の間に何も出ていないフレーム 0。
-- 確認済（スクラッチの playwright-core、偽のライブビュー、テスト用 relay）: ライブ / オニオンスキン / 色付き / シーク / ズーム / 再生 / ライブビュー無し が Preview と同じ絵で exhibit に届く、撮影機を閉じる → 保持、exhibit をリロード → 保持。実カメラ・実 LAN は未。
-- 既知: dev で `exhibit.html?relay=`（別オリジン）を使うと、`project.json` の条件付き GET が relay の CORS（`Access-Control-Allow-Headers` に `If-None-Match` が無い）で弾かれる。キオスク（relay 自身が配る同一オリジン）では起きない。未修正。
+### Phone jog page `/jog.html` (2026-09-28)
+The koma tab holds the WebSerial ports, so the phone asks koma **through koma-relay's `role=control`** (the same path as Houdini). The round trip relay + koma + page is verified even without hardware (`cancel` → koma returns "Box Rig is not connected" in `jog:result`). Directions on real hardware are not yet verified.
 
-### スマホ用ジョグページ `/jog.html`（2026-09-28）
-WebSerial のポートは koma のタブが握っているので、スマホは **koma-relay の `role=control` 経由**で koma に頼む（Houdini と同じ経路）。ハード無しでも relay + koma + ページの往復は確認済み（`cancel` → koma が「Box Rig is not connected」を `jog:result` で返す）。実機での方向の確認は未。
+- **Page** `src/jog/` (`jog.html` is vite's third entry, served from the relay's `dist/`). Tabs by `?machine=mill|rig`, `?relay=http://host:port` (default = its own origin; as is when served by the relay), `?token=`. relay and token are remembered in localStorage. The relay popup in the title bar has the **URL and a QR code** (`qrcode`) and a "Phone jog" switch (`remoteJog.enabled`, app config).
+- **Protocol**: control `jog` `{id, machine, action, axis?, delta?, feed?}` (action = step | cancel | hold | resume | unlock | home | reset | zero | estop) → `src/stores/remoteJog.ts` (generic; `setup([mill, rig], {busy, estop})` is called from `relayPublish.ts`). The reply is state `jog:result` `{id, ok, error}`. The `remoteJog` state holds `{enabled, machines}`. `def` (label / axes / units / jogFeed / showFeed) was added to the `machine:<id>` state, and the page builds its pads from it.
+- **Designed on the safe side**: a tap = just 1 step (`$J=G91`), and there is no press-and-hold continuous jog (if the release is lost over Wi-Fi the axis would keep running). The limit per step is 200 mm / 180°. While a sequence is running, step / home / resume are refused. ESTOP is the same `sequence.estop()` as the title bar. Home / Reset / Zero need a 2-tap confirmation.
+- **Layout (user's decision)**: treat the cross as a 3×3 grid and pack the vertical axis into the **top-right and bottom-right**. Mill = X/Y (the table seen from the front, +X right = F face side, +Y back = R face side) + Z in the corners. Box Rig = X/Z (seen from above, F face at the bottom) + Y in the corners, and another cross for tilt (up/down = A) / pan (left/right = B) from the camera's viewpoint + roll (C) in the corners. Buttons are just an arrow + the axis name (explanatory text only in the `title` attribute). Axis colors match the 3D view (X red / Y green / Z blue / A orange / B pink / C light blue). **The arrow directions (sign) for A/B/C need checking on real hardware**; just swap `sign` in `LAYOUTS`.
+- Steps: mm is 0.1 / 1 / 10 / 50, degrees 0.1 / 1 / 5 / 15. The jog feed rate is the default on the koma side (`jogFeed`). The mill has a **feed / rapid override** row (below); the Box Rig has none (`panel.showFeed: false`).
+- **The QR / URL are built from the LAN addresses the relay returns in `/api/status`** (`lanHosts`: non-loopback IPv4 → `<hostname>.local`, `port`) (`relay.lanUrl`). Even if the shooting PC typed "localhost", the URL is one a phone can open. If the relay is old and does not return `lanHosts`, it falls back to the typed host and the popup shows a caution.
+- Screen sleep is prevented with Wake Lock; taps use `navigator.vibrate`. It reconnects automatically from a background tab / sleep.
+### Plan (shooting plan): creation, interpolation, shoot condition (2026-09-29)
+Built on `FramePlan {rig?, camera?, cameraConfigs?, note?}` (`project.addsub.plan[layerId][frame]`, `src/addsub/plan.ts`):
+- **Make a Plan from current values**: `sequence.setPlanFromCurrent(frame, layer, {rig, camera})`. rig = `rig.mpos` (machine coordinates, 6 axes), camera = of `tethr.exportConfigs()`, `PLAN_CAMERA_CONFIG_NAMES` = **only aperture / shutterSpeed / iso / focusDistance** (user's decision: Mode is fixed to M, focalLength is unneeded because it is a prime lens, WB / exposureComp / colorTemperature are fixed throughout the work). Merged with the existing plan (recording rig deletes the `camera` pose). Commands: `plan_set_from_current` (both) / `plan_set_rig_from_current` / `plan_set_camera_from_current` / `go_to_plan_selected` / `plan_clear` (all on the **selected cell** = `viewport.currentFrame/currentLayer`. Keep labels short — Tweeq's Menu has a fixed item height, and a long label wraps and overlaps the next row. The Menu side was also set to `white-space: nowrap`). The timeline shot right-click menu also has "Set Plan from Current…", "Go to Plan…", "Clear Plan". The save button in the Shot Sequence panel does the same for the capture frame.
+- **Interpolation**: `effectivePlanFor(project, frame, layer)` = the frame's own plan (`explicit`), or a plan linearly interpolated from the planned frames before and after (`interpolated`, `from`/`to`). Rig axes: lerp the axes present in both (hold if only in one), camera pose: lerp/slerp, cameraConfigs: hold the previous key (exposure is stepped). Nothing outside the range (before the first key / after the last key). `resolveSource` / `goToPlan` / `rigTargetForShot` / `hasSource` all look at the effective plan. The timeline shows interpolated frames with a dotted, semi-transparent `mdi:map-marker-outline`, the 3D view with small dots, the panel as `~ … (3→10)`.
+- **Go to Plan** = `sequence.goToPlan(frame, layer, {rig, camera})`: `moveTo` the rig to the plan's pose (limits check, rigFeed), and **also `importConfigs` the plan's settings into the camera**. If one is missing it does the one it can, and throws the reasons for what it could not do together.
+- **shoot condition**: added `registerAlertProvider(fn)` to `stores/shootAlerts.ts` (generic, evaluated after the user's JS conditions). `src/addsub/shootConditions.ts` turns into alerts, against the capture frame's plan: (1) each rig axis is within `project.addsub.planTolerance` (default linear 0.2 mm / rotary 0.1°, changed in the Shot Sequence settings), (2) each value of `PLAN_CHECKED_CONFIG_NAMES` (= aperture / shutterSpeed / iso; focusDistance is applied only) matches (numbers by equality, others by string match. Configs for which the camera returns no value are skipped) (`sequence.planAlerts`). Grbl's MPos is the commanded value (step-quantized), so it is judged with a tolerance. The sequence's capture also goes through `shoot()`, so it stops on the same conditions.
+- **Plan panel** (`src/addsub/components/PlanPanel.vue`, below Shot Sequence): edits the plan of the **selected cell** (`viewport.currentFrame/currentLayer`) directly. X/Y/Z are InputNumbers with `rigLimits` as min/max (= with sliders), A/B/C are ±180°. Camera settings (Aperture / Shutter / ISO / Focus) reuse `TethrConfig.vue` and are chosen from the connected camera's `option` (drums for aperture, SS, ISO). Free input when not connected (numeric strings become numbers). The × on each row removes that setting from the plan. Opening an interpolated frame lets you read the values, but "Make key" or the first edit makes it that frame's own plan (all 6 axes). Every edit writes the whole thing back with `setPlan` (editing the rig pose deletes the `camera` pose).
+- Not supported: interpolation is linear only (no ease), the plan's `note`, showing planned frames in the Preview (overlaying the previz render, etc.).
 
-- **ページ** `src/jog/`（`jog.html` は vite の第 3 エントリ、relay の `dist/` から配信）。`?machine=mill|rig` でタブ、`?relay=http://host:port`（既定 = 自分の origin、relay 配信時はそのまま）、`?token=`。relay と token は localStorage に記憶。タイトルバーの relay ポップアップに **URL と QR コード**（`qrcode`）と「Phone jog」スイッチ（`remoteJog.enabled`、app config）。
-- **プロトコル**: control `jog` `{id, machine, action, axis?, delta?, feed?}`（action = step | cancel | hold | resume | unlock | home | reset | zero | estop）→ `src/stores/remoteJog.ts`（汎用、`setup([mill, rig], {busy, estop})` は `relayPublish.ts` から）。返事は state `jog:result` `{id, ok, error}`。`remoteJog` state に `{enabled, machines}`。`machine:<id>` の state に `def`（label / axes / units / jogFeed / showFeed）を追加してページがパッドを組む。
-- **安全側の設計**: タップ = 1 ステップ（`$J=G91`）だけで、押しっぱなしの連続ジョグは無い（Wi-Fi でリリースが落ちると軸が走り続けるため）。1 ステップの上限 200 mm / 180°。シーケンス実行中は step / home / resume を拒否。ESTOP はタイトルバーと同じ `sequence.estop()`。Home / Reset / Zero は 2 タップ確認。
-- **配置（ユーザー指定）**: 十字を 3×3 グリッドとみなし、縦軸を**右上・右下**に詰める。ミル = X/Y（正面から見たテーブル、+X 右 = F 面側、+Y 奥 = R 面側）+ 角に Z。Box Rig = X/Z（上から見て F 面が下）+ 角に Y、もう 1 つの十字がカメラ視点の tilt（上下 = A）/ pan（左右 = B）+ 角に roll（C）。ボタンは矢印 + 軸名だけ（説明文字は `title` 属性のみ）。軸色は 3D ビューと同じ（X 赤 / Y 緑 / Z 青 / A 橙 / B 桃 / C 水色）。**A/B/C の矢印の向き（sign）は実機で要確認**、`LAYOUTS` の `sign` を入れ替えるだけ。
-- ステップ: mm は 0.1 / 1 / 10 / 50、度は 0.1 / 1 / 5 / 15。ジョグの送り速度は koma 側の既定（`jogFeed`）。ミルには **feed / rapid オーバーライド**の行（下記）、Box Rig には無し（`panel.showFeed: false`）。
-- **QR / URL は relay が `/api/status` で返す LAN アドレス**（`lanHosts`: 非ループバック IPv4 → `<hostname>.local`、`port`）から組む（`relay.lanUrl`）。撮影 PC が「localhost」と打っていてもスマホから開ける URL になる。relay が古くて `lanHosts` を返さない場合は打った host にフォールバックし、ポップアップに注意を出す。
-- 画面スリープは Wake Lock、タップは `navigator.vibrate`。裏タブ・スリープからは自動再接続。
+### Per-frame G-code (drop → Cut → shoot condition, 2026-09-30)
+Dropping a `.nc` / `.gcode` / `.ngc` / `.tap` on a timeline cell makes it that frame's "cut to run before shooting" (`src/addsub/cuts.ts`).
+- **Storage**: the file is copied into that layer's folder `<layer dir>/gcode/<NNNN>_<original name>` (in projects with the old flat layout, `gcode/<layerId>/…`, `cutFilePath`) (`project.writeProjectFile`. An unsaved in-app project is materialized to OPFS here). Renaming the layer moves the whole folder, and the record's `file` is rewritten too (`project.onLayerFolderChanged`). The record is `project.addsub.cuts[layerId][frame] = {source:'file'|'previz', file, name, addedAt, lines, estimatedSec, run}`. Dropping several files at once attaches them in name order as consecutive frames starting from that frame. Same with "Attach" in the Cut panel (`showOpenFilePicker`).
+- **Resolution order** (`sequence.gcodeFor(frame, layer)`): dropped file → the cut in `previz/frames.json`. The sequence's `cut` step, the **`Cut #N`** button in the center of the title bar (capture frame. While cutting it becomes `#N 43% · −2:10` and pressing it does `stop()` = feed hold), and "Cut now" in the Cut panel (selected cell) all go through `runCut()`, which after `G10 L2 P1` → stream → waiting for Idle records **`run = {startedAt, durationMs, linesSent, total, done, error, filmLift, estimatedSec}`**. A previz frame also gets a `source:'previz'` record on first run (the path is looked up from previz again each time). At capture, `shot.cut = {file, durationMs}` is also kept.
+- **shoot condition**: `sequence.cutAlerts()` — if there is G-code but not `run.done` (not run / stopped midway / after the file was replaced), it stops with "Frame N: G-code … not cut yet". Off with `project.addsub.requireCut` (Require in the Cut panel). Capture via the sequence uses the same check.
+- **ETA**: `parseToolpath` computes, from F words (modal, initial `DEFAULT_FEED` 300) and rapids (`DEFAULT_RAPID_FEED` 1500 mm/min; `addsub.millRapidFeed` is currently not wired), the cumulative seconds `t` at the end of each segment and the total `seconds` (no acceleration). The worker's `CompactToolpath` carries `time`/`seconds`, and `toolpathTimeAt(tp, sentLines)` gives the remainder from the lines sent. While running, after 20 s elapsed it is corrected by the ratio "elapsed / estimated elapsed", and until then by `measuredTimeRatio` obtained from the project's completed runs (clamped to 0.3–5). `sequence.cutProgress` = `{sent, total, fraction, elapsedMs, remainingMs}`.
+- **Display**: a badge at the bottom left of the cell (orange = not cut, gray ✓ = done, run info on hover). Cut panel (below Shot Sequence): the selected cell's file / line count / estimate / last run / Cut now / Require / cumulative mill time. The 3D view (`AddsubVisualizer`) draws **the toolpath of the capture frame (while cutting, that frame)** at the block position: the worker's three axes (mill X, mill Z, −mill Y) are permuted to film (−z, y, x) with `toolpathAxes.matrix`, and the origin is the work origin the G-code runs in (see "3D view fixes" below). Rapid gray / cut white / sent blue (only the color attribute is updated from `mill.streamProgress.index`). The tool tip is the existing marker. The **focus** button of the "Cut #N" block in info moves OrbitControls to the center of the path (radius ×2.5). The earlier decision "do not show G-code in the 3D of koma itself" was overturned by this request (exhibit-style labels are not shown).
+- **Moved**: `toolpath.worker.ts` / `toolpathParser.ts` from `src/exhibit/` to **`src/utils/fluidnc/`** (generic, can go back to main). exhibit's `Pane.vue` / `toolpathView.ts` only changed their import source.
+- exhibit's `gcodePathFor` and the relay's extra files pick up dropped files (`source:'file'`) first (tag = `cut:<addedAt>`).
+- **HMR disabled** (`vite.config.ts` `server.hmr: false`, user's request): this tab holds the camera and all serial ports, so code changes are applied only on an explicit reload. `dragover`/`drop` on the whole page are also `preventDefault` (dropping a file outside a cell does not navigate the tab).
+- Unverified: cut execution on real hardware → run record → ETA. In the browser (Playwright, no mill), drop → badge / panel / title bar / shoot alert is verified.
+- TS note: `tsc --noEmit` reports an error where `camera.tethr.exportConfigs` in `sequence.ts` looks "still a Ref", but this comes from the previous session's plan code and is a pinia type-unwrapping problem (vite/eslint/vitest pass).
 
-### Plan（撮影計画）の作成・補間・shoot condition（2026-09-29）
-`FramePlan {rig?, camera?, cameraConfigs?, note?}`（`project.addsub.plan[layerId][frame]`、`src/addsub/plan.ts`）を土台に:
-- **現在値から Plan を作る**: `sequence.setPlanFromCurrent(frame, layer, {rig, camera})`。rig = `rig.mpos`（機械座標、6 軸）、camera = `tethr.exportConfigs()` のうち `PLAN_CAMERA_CONFIG_NAMES` = **aperture / shutterSpeed / iso / focusDistance だけ**（ユーザー指定: Mode は M 固定、単焦点なので focalLength 不要、WB / exposureComp / colorTemperature は作品を通して固定）。既存の plan とマージ（rig を記録すると `camera` 姿勢は消す）。コマンド: `plan_set_from_current`（両方）/ `plan_set_rig_from_current` / `plan_set_camera_from_current` / `go_to_plan_selected` / `plan_clear`（いずれも**選択セル** = `viewport.currentFrame/currentLayer`。ラベルは短く保つ — Tweeq の Menu はアイテム高さ固定で、長いラベルは折り返して次の行に被る。Menu 側も `white-space: nowrap` にした）。タイムラインのショット右クリックにも「Set Plan from Current…」「Go to Plan…」「Clear Plan」。Shot Sequence パネルの保存ボタンは capture frame に対して同じ。
-- **補間**: `effectivePlanFor(project, frame, layer)` = そのコマ自身の plan（`explicit`）か、前後の planned frame から線形補間した plan（`interpolated`, `from`/`to`）。rig 軸は両方にある軸を lerp（片方だけなら hold）、camera 姿勢は lerp/slerp、cameraConfigs は前のキーを hold（露出はステップ）。範囲外（最初のキーより前 / 最後のキーより後）は無し。`resolveSource` / `goToPlan` / `rigTargetForShot` / `hasSource` はすべて effective を見る。タイムラインは補間コマを点線・半透明の `mdi:map-marker-outline` で、3D は小さい点で、パネルは `~ … (3→10)` で表示。
-- **Go to Plan** = `sequence.goToPlan(frame, layer, {rig, camera})`: リグを plan の姿勢へ `moveTo`（limits check、rigFeed）し、**カメラにも plan の設定を `importConfigs`**。片方が無くてもできる方はやり、できなかった理由をまとめて throw。
-- **shoot condition**: `stores/shootAlerts.ts` に `registerAlertProvider(fn)` を追加（汎用、ユーザー JS 条件の後に評価）。`src/addsub/shootConditions.ts` が capture frame の plan に対して (1) リグ各軸が `project.addsub.planTolerance`（既定 linear 0.2 mm / rotary 0.1°、Shot Sequence 設定で変更）以内、(2) `PLAN_CHECKED_CONFIG_NAMES`（= aperture / shutterSpeed / iso、focusDistance は適用のみ）の各値が一致（数値は等値、他は文字列一致。カメラが値を返さない config はスキップ）、を alert にする（`sequence.planAlerts`）。Grbl の MPos は指令値（ステップ量子化）なので許容差で判定。シーケンスの capture も `shoot()` 経由なので同じ条件で止まる。
-- **Plan パネル**（`src/addsub/components/PlanPanel.vue`、Shot Sequence の下）: **選択セル**（`viewport.currentFrame/currentLayer`）の plan を直接編集。X/Y/Z は `rigLimits` を min/max にした InputNumber（= スライダー付き）、A/B/C は ±180°。カメラ設定（Aperture / Shutter / ISO / Focus）は `TethrConfig.vue` を流用し、接続中のカメラの `option`（絞り・SS・ISO のドラム）で選ぶ。未接続時は自由入力（数値文字列は number に）。各行の × でその設定を plan から外す。補間コマを開くと値は読めるが「Make key」か最初の編集でそのコマ自身の plan（6 軸すべて）になる。編集は毎回 `setPlan` で丸ごと書き戻す（リグの姿勢を編集すると `camera` 姿勢は消える）。
-- 未対応: 補間は線形のみ（ease 無し）、plan の `note`、Preview への planned コマ表示（previz render を重ねる等）。
+### G-code presets (2026-10-04)
+Dropping a `.nc` / `.gcode` on "Presets" in the Cut tab keeps it in the project (cuts used many times, such as facing).
+- **Storage**: the file is copied to `gcode/_presets/<original name>`, and the record is `project.addsub.cutPresets[] = {file, name, addedAt, lines, estimatedSec}` (per project. Optional because old files do not have it). Dropping the same name replaces it.
+- **Recall**: clicking a preset attaches that file to the **selected cell** (`sequence.applyCutPreset` → `attachCutFile`. Same as dropping on the cell; a copy goes into `gcode/<layerId>/`). Running it is, as before, Cut now / Cut in the title bar. Because it is a copy, it stays on the frames it was attached to even if the preset is deleted. It cannot be attached to a frame that is being cut.
+- **Delete**: the trash icon on the row (`sequence.removeCutPreset`, also deletes the file. No confirmation dialog, the file does not come back).
+- Verified (Playwright, OPFS project, no mill): saved on drop, recall makes it the cell's G-code, delete, replacing the same name, persists after reload. Real-folder projects and cutting on real hardware are unverified.
 
-### コマごとの G-code（drop → Cut → shoot condition、2026-09-30）
-タイムラインのセルに `.nc` / `.gcode` / `.ngc` / `.tap` をドロップすると、そのコマの「撮影前に流す切削」になる（`src/addsub/cuts.ts`）。
-- **保存**: ファイルはそのレイヤーのフォルダ `<layer dir>/gcode/<NNNN>_<元の名前>`（平らな旧レイアウトのプロジェクトでは `gcode/<layerId>/…`、`cutFilePath`）にコピー（`project.writeProjectFile`。未保存の in-app プロジェクトはここで OPFS に materialize される）。レイヤー改名でフォルダごと移り、記録の `file` も書き換わる（`project.onLayerFolderChanged`）。記録は `project.addsub.cuts[layerId][frame] = {source:'file'|'previz', file, name, addedAt, lines, estimatedSec, run}`。複数ファイルをまとめて落とすと名前順にそのコマから連番で付く。Cut パネルの「Attach」（`showOpenFilePicker`）でも同じ。
-- **解決順**（`sequence.gcodeFor(frame, layer)`）: ドロップしたファイル → `previz/frames.json` の cut。sequence の `cut` ステップ、タイトルバー中央の **`Cut #N`** ボタン（capture frame。切削中は `#N 43% · −2:10` になり押すと `stop()` = feed hold）、Cut パネルの「Cut now」（選択セル）はすべて `runCut()` を通り、`G10 L2 P1` → stream → Idle 待ちのあと **`run = {startedAt, durationMs, linesSent, total, done, error, filmLift, estimatedSec}`** を記録する。previz のコマも初回実行時に `source:'previz'` のレコードができる（path は毎回 previz から引き直す）。撮影時は `shot.cut = {file, durationMs}` も残る。
-- **shoot condition**: `sequence.cutAlerts()` — G-code があるのに `run.done` でない（未実行 / 途中停止 / ファイル差し替え後）と「Frame N: G-code … not cut yet」で止まる。`project.addsub.requireCut`（Cut パネルの Require）でオフ。sequence 経由の capture も同じ判定。
-- **ETA**: `parseToolpath` が F ワード（modal、初期 `DEFAULT_FEED` 300）と rapid（`DEFAULT_RAPID_FEED` 1500 mm/min、`addsub.millRapidFeed` は今は未接続）から各セグメント末尾の累積秒 `t` と合計 `seconds` を出す（加減速無し）。worker の `CompactToolpath` に `time`/`seconds` が乗り、`toolpathTimeAt(tp, sentLines)` で送信済み行から残りを出す。実行中は経過 20 s 以降は「経過 / 見積り経過」の比、それまではプロジェクトの完了済み run から求めた `measuredTimeRatio` で補正（0.3–5 にクランプ）。`sequence.cutProgress` = `{sent, total, fraction, elapsedMs, remainingMs}`。
-- **表示**: セルの左下にバッジ（橙 = 未切削、灰 ✓ = 済み、hover で run 情報）。Cut パネル（Shot Sequence の下）: 選択セルのファイル / 行数 / 見積り / 最後の run / Cut now / Require / 累計 mill time。3D ビュー（`AddsubVisualizer`）に **capture frame（切削中はそのコマ）のツールパス**をブロック位置に描く: worker の three 軸 (mill X, mill Z, −mill Y) を `toolpathAxes.matrix` で film (−z, y, x) に置換、原点は G-code が走る作業原点（下の「3D ビューの修正」参照）。rapid 灰 / 切削 白 / 送信済み 青（`mill.streamProgress.index` で色属性だけ更新）。工具先端は既存のマーカー。info の「Cut #N」ブロックの **focus** ボタンで OrbitControls をパスの中心へ（半径 ×2.5）。「koma 本体の 3D には G-code を出さない」という以前の判断はこの要望で覆した（exhibit 風のラベルは出さない）。
-- **移動**: `toolpath.worker.ts` / `toolpathParser.ts` を `src/exhibit/` から **`src/utils/fluidnc/`** へ（main に戻せる汎用）。exhibit の `Pane.vue` / `toolpathView.ts` は import 先を変えただけ。
-- exhibit の `gcodePathFor` と relay の extra files はドロップ済みファイル（`source:'file'`）を最優先で拾う（tag = `cut:<addedAt>`）。
-- **HMR 無効**（`vite.config.ts` `server.hmr: false`、ユーザー要望）: このタブがカメラと全シリアルポートを握るので、コード変更は明示的なリロードでだけ反映。ページ全体の `dragover`/`drop` も `preventDefault`（セル以外にファイルを落としてもタブが遷移しない）。
-- 未確認: 実機での cut 実行 → run 記録 → ETA。ブラウザ（Playwright、ミル無し）で drop → バッジ / パネル / タイトルバー / shoot alert までは確認済み。
-- TS の注意: `tsc --noEmit` で `sequence.ts` の `camera.tethr.exportConfigs` が「Ref のまま」に見えるエラーが出るが、これは前セッションの plan コード由来で pinia の型アンラップの問題（vite/eslint/vitest は通る）。
+### Feed / rapid override (2026-09-29, equivalent to cncjs's feed override)
+cncjs's 10–200% slider **just sends Grbl 1.1 realtime characters as raw bytes** (`0x90` = back to 100%, `0x91`/`0x92` = ±10%, `0x93`/`0x94` = ±1%. Rapid is `0x95`/`0x96`/`0x97` = 100/50/25%, spindle is `0x99`–`0x9D`). They bypass the line queue and take effect immediately, also on the program being streamed (the G-code of the `cut` step). The current value comes back as `Ov:feed,rapid,spindle` in the `?` response, but **it is included only on change or once every N times**, so the last value is kept in `machine.override` (null on reset / disconnect). FluidNC has the same implementation.
+- `FluidNCClient.feedOverride(0 | ±10 | ±1)` / `rapidOverride(100 | 50 | 25)` (`Realtime` constants); the machine store sends `?` after sending to re-read the value.
+- MachinePanel (mill only, `panel.showFeed`) has an "Override" row (−10 / −1 / current % / +1 / +10 and rapid 25/50/100). The mill on the jog page has the same row (`feedOverride` / `rapidOverride` actions. Accepted even while a sequence is running — that is the use case).
+- Note: Grbl overrides **stay unless reset** (a soft reset `^X` returns them to 100%). There is no step that returns to 100% before the cut step (because there are cases where you want to go on to the next frame deliberately slowed down).
 
-### G-code プリセット（2026-10-04）
-Cut タブの「Presets」に `.nc` / `.gcode` をドロップすると、プロジェクトに取っておける（面出しなど、何度も使う切削）。
-- **保存**: ファイルは `gcode/_presets/<元の名前>` にコピー、記録は `project.addsub.cutPresets[] = {file, name, addedAt, lines, estimatedSec}`（プロジェクトごと。旧ファイルには無いので optional）。同じ名前を落とすと置き換え。
-- **呼び出し**: プリセットをクリックすると、**選択セル**にそのファイルを付ける（`sequence.applyCutPreset` → `attachCutFile`。セルにドロップしたのと同じで、`gcode/<layerId>/` にコピーが入る）。流すのは従来どおり Cut now / タイトルバーの Cut。コピーなので、プリセットを消しても付けたコマには残る。切削中のコマには付けられない。
-- **削除**: 行のゴミ箱（`sequence.removeCutPreset`、ファイルも消す。確認ダイアログ無し、ファイルは戻らない）。
-- 確認済（Playwright、OPFS プロジェクト、ミル無し）: ドロップで保存、呼び出しでセルの G-code になる、削除、同名の置き換え、リロード後も残る。実フォルダのプロジェクトと実機の切削は未確認。
+### MachinePanel: direct position entry and limit switch display (2026-09-29)
+(Changed 2026-10-02: the Limits row was abolished in favor of lamps on the axis labels. See "MachinePanel axis cells" below. That Work coordinates are inputs, the InputNumber traps, and how `Pn:` is read are still the same.)
+- **The Work coordinate display became an input** (both layouts). Normally it follows the axis's current value; editing it (typing a number / dragging the slider) holds it as a "target" and enables the aim button on the right. Nothing moves until it is pressed. Pressing sends `$J=G90 G21 <axis><value> F<jogFeed>` (absolute jog in work coordinates, one axis only. Cancelable with 0x85). On arrival (±0.0005) the target is released → back to following. Jogging that axis with ± also discards the target. Right-click → "Reset to Default" returns to the current value. Enter does not move it (button only).
+- The slider range is the `limits` prop of `MachinePanel` (**machine coordinates**, shifted to work coordinates by subtracting WCO). The rig passes `project.addsub.rigLimits` (out-of-range input is clamped). Axes without limits are a rangeless drag number, rotary axes a ±180° bar (no clamp). The mill has none specified.
+- InputNumber traps: (1) without `step`, the displayed digits are determined by the slider's px width and rounded to integers → `:step="0.001"`. (2) While focused, model changes from outside are not reflected in the display (focus remains after Enter) → blur on `@confirm`. (3) If the current value is out of range it emits the clamped value on its own → when no target is set, an emit equal to "the clamped current value" is not treated as an edit.
+- **Limit switches**: `Pn:` in the status report is split by `parsePins()` (`utils/fluidnc/status.ts`) into `{limits: Axis[], probe, others}` and exposed as `machine.pins`. The panel has a "Limits" row (a lamp per axis, lit orange when pressed. Other inputs such as Probe / Door appear only when active), and in the grid layout the axis label also turns orange. A report without `Pn:` = all clear. Updated at the status polling interval (200 ms). **A two-motor axis like X1/X2 is merged into one letter, so which switch it is cannot be told apart**. Unwired inputs can float and read as active (§4).
+- Verified without hardware: with Playwright, `navigator.serial` was replaced by two fake FluidNCs (responding to `$I` / `?` / `$J=` / `G10 L20`), and identification → edit → Go → arrival, clamping, a mill with WCO, and the Pn display were run through. Verification on real hardware not done.
 
-### Feed / rapid オーバーライド（2026-09-29、cncjs の feed override 相当）
-cncjs の 10〜200% スライダは Grbl 1.1 の**リアルタイム文字を生バイトで送るだけ**（`0x90` = 100% に戻す、`0x91`/`0x92` = ±10%、`0x93`/`0x94` = ±1%。rapid は `0x95`/`0x96`/`0x97` = 100/50/25%、spindle は `0x99`〜`0x9D`）。行キューを通らず即時に効き、送出中のプログラム（`cut` ステップの G-code）にもかかる。現在値は `?` の応答の `Ov:feed,rapid,spindle` で返るが、**変化時か N 回に 1 回しか載らない**ので `machine.override` に最後の値を保持（reset / 切断で null）。FluidNC も同じ実装。
-- `FluidNCClient.feedOverride(0 | ±10 | ±1)` / `rapidOverride(100 | 50 | 25)`（`Realtime` 定数）、machine store は送信後に `?` を打って値を取り直す。
-- MachinePanel（ミルのみ、`panel.showFeed`）に「Override」行（−10 / −1 / 現在% / +1 / +10 と rapid 25/50/100）。ジョグページのミルにも同じ行（`feedOverride` / `rapidOverride` action。シーケンス実行中でも受け付ける — それが用途）。
-- 注意: Grbl のオーバーライドは**リセットしないと残る**（ソフトリセット `^X` で 100% に戻る）。cut ステップ前に 100% に戻す処理は入れていない（意図的に遅くしたまま次コマへ行きたい場面があるため）。
+### Auto move after a shot and Auto run (2026-10-01)
+Semi-automation for the way of shooting where a person attends every frame (cut → clean → inspect → shutter). It is separate from the full Shot Sequence (§2), and **the manual shutter (`shoot` / `force-shoot` actions) is the trigger**. After `placeShotAndAdvance`, `sequence.afterShot()` is called (not awaited).
+- **Auto move** (always, regardless of Auto run on/off): only when the next frame has a plan rig pose and **the X/Y/Z straight-line distance from the current rig position is less than `project.addsub.autoMoveMaxDistance` (default 100 mm, "Auto move" in the Shot Sequence settings, 0 = disabled)**, it moves there with `rig.moveTo`. If it is that or more, it does not move and leaves a note in `message` (the plan's shoot condition stops the shutter, so a person presses Go to Plan). Differences in rotary axes are not counted in the distance. If already within tolerance, nothing is sent.
+- **Auto run** (the "Auto" toggle in the center of the title bar, left of the Cut button. `sequence.autoRun`, **not saved, off at startup**): after the move above, if that frame's G-code is not cut it is run with `runCut`, and when done a **buzzer** sounds (`utils/sound.ts` `buzz('done')` = three short high tones, WebAudio synthesis). When the person cleans up and releases the shutter, the same happens for the next frame. Camera settings (the plan's cameraConfigs) are not applied.
+- Failure / stop (`stop()` = the Cut button, ESTOP, ALARM, etc.) gives two long low tones + speech, and **turns Auto run off automatically**. Arriving at a frame with no G-code (the end of the prepared sequence) also gives the error sound and "Frame N has no G-code". When the camera was not moved because of 10 cm or more, it is spoken (the cut is still done).
+- While running, `sequence.running` is set, so Cut / Go to Plan / phone jog are rejected. The shutter during a cut is stopped by the cut's shoot condition (`requireCut`).
+- Verified (Playwright, `navigator.serial` replaced by two fake FluidNCs): move only (Auto off), cut only, move + cut, no movement beyond 10 cm, feed hold + Auto off on a stop midway, the toggle. **Real hardware / triggering from the real camera's shutter, and the buzzer volume, are unverified.**
 
-### MachinePanel: 位置の直接指定とリミットスイッチ表示（2026-09-29）
-（2026-10-02 に変更: Limits 行は廃止して軸ラベルのランプに。下の「MachinePanel の軸セル」。Work 座標が入力であること、InputNumber の罠、`Pn:` の読み方は今も同じ。）
-- **Work 座標の表示が入力になった**（両レイアウト）。普段は軸の現在値に追従し、編集（数値入力 / スライダーのドラッグ）すると「ターゲット」として保持、右の照準ボタンが有効になる。押すまで何も動かない。押すと `$J=G90 G21 <軸><値> F<jogFeed>`（作業座標の絶対ジョグ、1 軸だけ。0x85 でキャンセル可）。到着（±0.0005）でターゲット解除 → 追従に戻る。その軸を ± でジョグしてもターゲットは捨てる。右クリック →「Reset to Default」で現在値に戻す。Enter では動かない（ボタンのみ）。
-- スライダーの範囲は `MachinePanel` の `limits` prop（**機械座標**、WCO を引いて作業座標にずらす）。リグは `project.addsub.rigLimits` を渡す（範囲外の入力はクランプ）。limits の無い軸は範囲なしのドラッグ数値、回転軸は ±180° のバー（クランプ無し）。ミルは未指定。
-- InputNumber の罠: (1) `step` を付けないと表示桁がスライダーの px 幅で決まり整数に丸まる → `:step="0.001"`。(2) フォーカス中は外からの model 変化を表示に反映しない（Enter 後もフォーカスが残る）→ `@confirm` で blur。(3) 現在値が範囲外だとクランプした値を勝手に emit する → ターゲット未設定時は「クランプした現在値」と同じ emit を編集と見なさない。
-- **リミットスイッチ**: status report の `Pn:` を `parsePins()`（`utils/fluidnc/status.ts`）で `{limits: Axis[], probe, others}` に分け、`machine.pins` に出す。パネルに「Limits」行（軸ごとのランプ、押されていれば橙に点灯。Probe / Door など他の入力は active の時だけ出る）、grid レイアウトでは軸ラベルも橙になる。`Pn:` が無い report = 全部 clear。更新は status のポーリング間隔（200 ms）。**X1/X2 のような 2 モーター軸は 1 文字にまとまるので、どちらのスイッチかは区別できない**。未配線の入力は浮いて active に読めることがある（4章）。
-- 確認はハード無し: Playwright で `navigator.serial` を偽の FluidNC 2 台（`$I` / `?` / `$J=` / `G10 L20` に応答）に差し替えて、識別 → 編集 → Go → 到着、クランプ、WCO つきのミル、Pn 表示まで通した。実機での確認は未。
+### STL sequence → per-frame differential toolpaths (Fusion script, 2026-10-01)
+- `scripts/fusion/KomaCarveSequence/` (symlinked into Fusion's Scripts folder, Utilities > Scripts and Add-Ins > KomaCarveSequence). From an STL sequence (exported from Houdini, in meters), it makes **frame N's G-code = only what is cut from frame N−1's shape to frame N's shape**.
+- How it works: a hand-prepared "template setup" is duplicated per frame and swapped to **model = frame N's mesh, stock (From solid) = frame N−1's mesh**, then the Parallel inside it is generated → posted with the NC program. The Parallel is set to **Rest Machining on, Source = From setup stock** (it cuts only where stock remains above the model). The parameter names are `useRestMachining` / `restMaterialSource` (checked in the help bundled with Fusion).
+- Conditions on the template side: (1) the WCS origin is at a fixed place (model origin or a selected point). With a stock / model box point, the stock changes every frame so the origin moves. (2) The document has one NC program (the post and post properties are reused from it). Before running, the script warns about rest machining off / box point origin / no NC program.
+- Settings are at the top of the script (`STL_DIR`, `OUT_DIR`, `TEMPLATE_SETUP`, `FRAMES`, `POST`). Output is `OUT_DIR/<sequence name>_<NNNN>.nc` and `carve_sequence.log` (per frame ok / no toolpath / machining time). Setups remain named `carve NNNN` and meshes `<sequence name>_NNNN`, and are reused on a rerun. Dropping the output files together on a koma cell attaches them in name order as consecutive frames.
+- First run (2026-10-01, `261001_carve_test` 36 meshes → 35 files, template "Setup3" / "Parallel2", `restMaterialSource = 'job'`): all frames generated and posted. `Setups.itemByName` throws an exception when there is no match (does not return None), so the name lookup was made a hand-written loop.
+- **If the WCS origin stays at the stock box point, Z0 drops frame by frame** (measured): stock = the previous frame's mesh, so Z0 = the previous frame's highest point. In carve_test it went 50.000 → 49.083 mm, drifting 0.92 mm over 35 frames, and run as is, later frames cut shallower. The first time it was corrected on the G-code side (the absolute Z of each file was shifted by `−(50 − previous frame's highest point)`, fixing Z0 = the original top surface 50 mm. The shift amount is in the leading comment of `gcode/main/00NN_261001_carve_test_00MM.nc`). From next time, set the template's WCS origin to model origin or a selected point. XY does not move because the stock outline does not change (the origin is the stock corner, X −1.2…61.2 / Y 0…80).
+- carve_test was attached to F62–96 with an inbox patch (no plan attached).
 
-### 撮影後の自動移動と Auto run（2026-10-01）
-人が毎コマ立ち会う撮り方（切削 → 掃除 → 目視 → シャッター）のための半自動。フルの Shot Sequence（§2）とは別物で、**手動のシャッター（`shoot` / `force-shoot` アクション）が引き金**。`placeShotAndAdvance` のあと `sequence.afterShot()` を呼ぶ（await しない）。
-- **自動移動**（Auto run のオン/オフに関係なく常時）: 次のコマに plan のリグ姿勢があり、いまのリグ位置からの **X/Y/Z 直線距離が `project.addsub.autoMoveMaxDistance`（既定 100 mm、Shot Sequence 設定の「Auto move」、0 = 無効）未満**のときだけ、`rig.moveTo` でそこへ動かす。以上なら動かさず `message` に残す（plan の shoot condition がシャッターを止めるので、Go to Plan は人が押す）。回転軸の差は距離に数えない。既に許容差内なら何も送らない。
-- **Auto run**（タイトルバー中央、Cut ボタンの左の「Auto」トグル。`sequence.autoRun`、**保存せず起動時オフ**）: 上の移動のあと、そのコマの G-code が未切削なら `runCut` で流し、終わったら **ブザー**（`utils/sound.ts` `buzz('done')` = 高い短音 3 回、WebAudio 合成）。人が掃除してシャッターを切ると次のコマで同じことが起きる。カメラ設定（plan の cameraConfigs）は適用しない。
-- 失敗・停止（`stop()` = Cut ボタン、ESTOP、ALARM など）は低い長音 2 回 + 読み上げで、**Auto run を自動でオフ**にする。G-code の無いコマに来たとき（仕込んだ連番の終わり）もエラー音と「Frame N has no G-code」。10 cm 以上でカメラを動かさなかったときは読み上げる（切削は行う）。
-- 実行中は `sequence.running` が立つので、Cut / Go to Plan / スマホのジョグは拒否される。切削中のシャッターは cut の shoot condition（`requireCut`）が止める。
-- 確認済（Playwright、`navigator.serial` を偽の FluidNC 2 台に差し替え）: 移動のみ（Auto オフ）、切削のみ、移動 + 切削、10 cm 超で不動、途中 stop で feed hold + Auto オフ、トグル。**実機・実カメラのシャッター起点、ブザーの音量は未確認。**
+### inbox ops and Z step (2026-10-01; route moved to MCP on 2026-10-23)
+- The route for changing the project from outside is **aux's MCP / tools bridge** (CLAUDE.md "External edits: MCP / tools bridge". The `_inbox/` file watching was abolished on 2026-10-23). The ops are each a tool as they are (`set_cut` / `set_plan` / … and `apply_patch`), and reads are in `src/addsub/tools.ts` (`get_plan` / `list_plans` / `get_cut` / `get_machines`). The addsub ops (`src/addsub/inboxOps.ts`; `layer` is the layer id, `frame` is the timeline frame):
+  - `{"op": "setCut", "layer": "main", "frame": 41, "file": "gcode/main/0041_….nc", "name": "….nc"}` — put the file in the project folder first. koma computes the line count and estimate. conflict = that frame already has an attached file. A frame being cut is rejected.
+  - `{"op": "setPlan", "layer": "main", "frame": 41, "plan": {"rig": {…}, "cameraConfigs": {…}}}` — rig is in Work coordinates (since 2026-10-02. Since 2026-10-25, Calibrated = ideal coordinates before distortion correction. The same if there is no correction). Rejected if outside `rigLimits`. conflict = that frame has its own plan.
+  - `clearCut` / `clearPlan` (do not delete files).
+  - `{"op": "moveLayerData", "layer": "main", "to": "<id>"}` (2026-10-04) — moves a layer's plan and cut records wholesale to the same frames of another layer (does not move the G-code files). conflict = the destination's same frame has a plan / cut.
+- **Layer and shot ops (2026-10-04, generic, `src/stores/projectInboxOps.ts`)**: `deleteLayer {layer}` (same as the trash icon in the Layers dialog. Only marks it), `deleteShots {layer, from, to?}` (removes the shots in that range from the timeline. They go to `_trash`. Frames are not closed up), `moveShots {layer, to, from?, until?}` (to another layer at the same frame numbers. conflict = the destination has a shot. Files are re-copied to names with the new layer number on the next save = heavy with RAW included), `setCapture {layer, frame}`. Ops that change komas clear the undo history after being applied. **Applying them in the actual koma is unverified** (lint / tsc only).
+- **`scripts/addsub-zstep.mjs`**: shifts the absolute Z of the G-code attached to a frame cumulatively per frame and attaches it to the following frames, stepping the plan's rig Y at the same time. `node scripts/addsub-zstep.mjs <project> --from 37 --start 41 --count 20 --dz -0.5 --rig-dy -0.5 [--plan-from N] [--layer main] [--write] [--force]`. Without flags it is a dry-run; `--write` writes `gcode/<layer>/NNNN_<name> Z-0.5.nc` and **sends the patch to the open koma via aux's bridge (`POST /call apply_patch`)** (`--force` = overwrite, `--direct` = edit project.json directly with koma closed). `addsub-plan-copy.mjs --write` uses the same route. Only G90 lines have their Z shifted; `G28` / `G30` / `G53` / `G10` / `G92` lines and G91 lines are left as they are. The plan baseline is the plan of the `--plan-from` frame (default start−1).
+- First use: from F37's `Flat mill 60x80 2mm down.nc`, prepared **F42–61** (Z −0.5…−10, rig Y −550.5…−560, baseline F41's plan). The first patch, starting from F41, was rejected as a whole because at reload time F41 had a manual plan (behavior as intended).
+- **The Plan panel was rounding fractional plans** (fixed the same day): the rig axes' `Tq.InputNumber` had `:step="1"` (rotary axes 0.1), and InputNumber quantizes the displayed value to step and immediately emits it back, so **merely selecting a frame wrote −550.5 back as −550** (F40's a −86.019 → −86 at F41 was the same). `step` was set to 0.001 as "the resolution that gets stored", not "the drag increment". Beware of this write-back when putting a coarse `step` on a numeric input.
 
-### STL 連番 → コマごとの差分ツールパス（Fusion スクリプト、2026-10-01）
-- `scripts/fusion/KomaCarveSequence/`（Fusion の Scripts フォルダにシンボリックリンク済み、Utilities > Scripts and Add-Ins > KomaCarveSequence）。STL 連番（Houdini 書き出し、メートル単位）から、**コマ N の G-code = コマ N−1 の形からコマ N の形へ削るぶんだけ**を作る。
-- 仕組み: 手で用意した「テンプレート setup」をコマごとに複製し、**model = コマ N のメッシュ、stock（From solid）= コマ N−1 のメッシュ**に差し替えて、その中の Parallel を生成 → NC プログラムで post。Parallel は **Rest Machining オン、Source = From setup stock** にしておく（stock が model より上に残っている所だけ切る）。パラメータ名は `useRestMachining` / `restMaterialSource`（Fusion 同梱のヘルプで確認）。
-- テンプレート側の条件: (1) WCS 原点は固定の場所（model origin か選択点）。stock / model の box point だと stock が毎コマ変わるので原点が動く。(2) ドキュメントに NC プログラムが 1 つあること（post と post プロパティをそこから流用）。スクリプトは実行前に rest machining オフ / box point 原点 / NC プログラム無しを警告する。
-- 設定はスクリプト冒頭（`STL_DIR`, `OUT_DIR`, `TEMPLATE_SETUP`, `FRAMES`, `POST`）。出力は `OUT_DIR/<連番名>_<NNNN>.nc` と `carve_sequence.log`（コマごとの ok / no toolpath / 加工時間）。setup は `carve NNNN`、メッシュは `<連番名>_NNNN` の名前で残り、再実行では再利用する。出力ファイルをまとめて koma のセルに落とせば名前順に連番で付く。
-- 初回実行（2026-10-01、`261001_carve_test` 36 枚 → 35 本、template "Setup3" / "Parallel2"、`restMaterialSource = 'job'`）: 全コマ生成・post できた。`Setups.itemByName` は該当なしで例外を投げる（None を返さない）ので名前検索は自前のループにした。
-- **WCS 原点が stock box point のままだと Z0 がコマごとに下がる**（実測）: stock = 前コマのメッシュなので、Z0 = 前コマの最高点になる。carve_test では 50.000 → 49.083 mm と 35 コマで 0.92 mm ずれ、そのまま流すと後のコマほど浅く切れる。初回は G-code 側で補正した（各ファイルの絶対 Z を `−(50 − 前コマの最高点)` だけシフトして、Z0 = 元の上面 50 mm に固定。`gcode/main/00NN_261001_carve_test_00MM.nc` の先頭コメントにシフト量）。次からはテンプレートの WCS 原点を model origin か選択点にする。XY は stock の外形が変わらないので動かない（原点は stock の角、X −1.2…61.2 / Y 0…80）。
-- carve_test は F62–96 に inbox パッチで付けた（plan は付けていない）。
+### cut overwriting G54 (2026-10-01, changed to off by default)
+- **Incident**: attaching `Flat mill 60x80 2mm down.nc` (Fusion, `G28 G91 Z0` → `G54` → `G0 X.. Y..` → `Z0` → `G1 Z-1`) to a shot and running Cut drove Z all the way up into HARD LIMIT. Normal in cncjs. The cause was the `G10 L2 P1` koma always sent right before the stream: with `millOffset` / `filmOriginWorld` uncalibrated (default [0,0,0], filmLift 0), **`G10 L2 P1 X0 Y0 Z0` = puts G54 at the machine origin**, so the file's `Z0` becomes machine Z0 (the homing switch position, above the pull-off). `G10 L2` is stored persistently in FluidNC, so **the hand-set G54 zero is also lost there** (going back to cncjs does not fix it. It has to be set again).
+- **Change**: `project.addsub.cutSetsWorkOffset` (default **false**, "Set G54" in the Cut panel). When off, koma just streams the G-code as is, and it runs in the work origin already set on the machine (set with cncjs or MachinePanel's "zero here") = the same as an ordinary sender. Only when on does it send `G10 L2 P1` as before (`sequence.cutWorkOffsetLine()`, the panel shows the line to be sent). The §7.1 operation of "not re-exporting G-code even when appending" is to be turned on after calibrating `millOffset` (the aim button in the Shot Sequence settings).
+- This is the only operation koma adds before or after a cut (`prepareGCode` only drops comments and blank lines, the stream is one line → `ok`).
 
-### inbox の op と Z ステップ（2026-10-01、2026-10-23 に経路を MCP へ）
-- 外からプロジェクトを変える経路は **aux の MCP / tools bridge**（CLAUDE.md「外からの編集: MCP / tools bridge」。`_inbox/` のファイル監視は 2026-10-23 に廃止）。op はそのまま 1 つずつツール（`set_cut` / `set_plan` / … と `apply_patch`）で、読み取りは `src/addsub/tools.ts`（`get_plan` / `list_plans` / `get_cut` / `get_machines`）。addsub の op（`src/addsub/inboxOps.ts`、`layer` は layer id、`frame` はタイムラインのコマ）:
-  - `{"op": "setCut", "layer": "main", "frame": 41, "file": "gcode/main/0041_….nc", "name": "….nc"}` — ファイルは先にプロジェクトフォルダへ置く。行数と見積りは koma が計算。conflict = そのコマに既に付けたファイルがある。切削中のコマは拒否。
-  - `{"op": "setPlan", "layer": "main", "frame": 41, "plan": {"rig": {…}, "cameraConfigs": {…}}}` — rig は Work 座標（2026-10-02 から。2026-10-25 からは Calibrated = 歪み補正前の理想座標。補正が無ければ同じ）。`rigLimits` 外なら拒否。conflict = そのコマ自身の plan がある。
-  - `clearCut` / `clearPlan`（ファイルは消さない）。
-  - `{"op": "moveLayerData", "layer": "main", "to": "<id>"}`（2026-10-04）— レイヤーの plan と cut の記録を、別レイヤーの同じコマへ丸ごと移す（G-code のファイルは動かさない）。conflict = 移動先の同じコマに plan / cut がある。
-- **レイヤーとショットの op（2026-10-04、汎用、`src/stores/projectInboxOps.ts`）**: `deleteLayer {layer}`（Layers ダイアログのゴミ箱と同じ。印を付けるだけ）、`deleteShots {layer, from, to?}`（その範囲のショットをタイムラインから外す。`_trash` に入る。コマは詰めない）、`moveShots {layer, to, from?, until?}`（同じコマ番号で別レイヤーへ。conflict = 移動先にショットがある。ファイルは次の保存で新しいレイヤー番号の名前にコピーし直される = RAW 込みで重い）、`setCapture {layer, frame}`。komas を変える op は適用後に undo 履歴を消す。**実際の koma での適用は未確認**（lint / tsc のみ）。
-- **`scripts/addsub-zstep.mjs`**: あるコマに付いた G-code の絶対 Z を 1 コマごとに累積でずらして後続のコマに付け、同時に plan のリグ Y も刻む。`node scripts/addsub-zstep.mjs <project> --from 37 --start 41 --count 20 --dz -0.5 --rig-dy -0.5 [--plan-from N] [--layer main] [--write] [--force]`。無印は dry-run、`--write` で `gcode/<layer>/NNNN_<名前> Z-0.5.nc` を書き、パッチを **aux の bridge（`POST /call apply_patch`）で開いている koma に送る**（`--force` = overwrite、`--direct` = koma を閉じた状態で project.json を直接編集）。`addsub-plan-copy.mjs --write` も同じ経路。Z をずらすのは G90 の行だけで、`G28` / `G30` / `G53` / `G10` / `G92` の行と G91 の行はそのまま。plan の基準は `--plan-from`（既定 start−1）のコマの plan。
-- 初回: F37 の `Flat mill 60x80 2mm down.nc` から **F42–61**（Z −0.5…−10、リグ Y −550.5…−560、基準は F41 の plan）を仕込んだ。F41 起点の最初のパッチは、リロード時点で F41 に手動の plan があったので丸ごと拒否された（想定どおりの挙動）。
-- **Plan パネルが小数の plan を丸めていた**（同日修正）: リグ軸の `Tq.InputNumber` が `:step="1"`（回転軸 0.1）で、InputNumber は表示した値を step に量子化して即 emit し返すので、**コマを選択しただけで −550.5 が −550 に書き戻された**（F40 の a −86.019 → F41 で −86 になっていたのも同じ）。`step` は「ドラッグの刻み」ではなく「保存される分解能」として 0.001 に。数値入力に粗い `step` を付けるときはこの書き戻しに注意。
+### 3D view fixes and cut time in the tooltip (2026-10-01)
+- **Camera model orientation**: `public/camera.fbx` has the lens on the +Z side (body z −0.03–0.005, lens z 0.005–0.144). The convention is that the camera faces −Z (§10), so `AddsubVisualizer` mounts the model rotated 180° around the Y axis. Pose computation and jog arrows were not touched.
+- **Toolpath origin**: previously it was always drawn at the film origin (the same as the machine origin when uncalibrated), so when running in a hand-set work origin with "Set G54" off, the tool tip marker (MPos) and the path looked offset. Now it is placed at the work origin the G-code actually runs in: "Set G54" off = the controller's current WCO (`mill.mpos − mill.wpos`), on = `filmOriginMill(filmLift)`. To world it is the same `millToWorld(…) + tableShift` as the tool marker. If the mill is not connected, WCO is treated as 0 (machine origin).
+- **shot tooltip**: "Cut File" and "Time to Cut" (`run.durationMs` = from sending the first line until Idle. A stop midway is `(stopped at line a/b)`). If the cell's cut record has a run, that; otherwise the `shot.cut` from capture time.
 
-### cut が G54 を上書きする件（2026-10-01、既定オフに変更）
-- **事故**: `Flat mill 60x80 2mm down.nc`（Fusion、`G28 G91 Z0` → `G54` → `G0 X.. Y..` → `Z0` → `G1 Z-1`）を shot に付けて Cut したら Z が上がりきって HARD LIMIT。cncjs では正常。原因は koma が stream の直前に必ず送っていた `G10 L2 P1`: `millOffset` / `filmOriginWorld` が未校正（既定 [0,0,0]、filmLift 0）だと **`G10 L2 P1 X0 Y0 Z0` = G54 を機械原点に置く**ので、ファイルの `Z0` が機械 Z0（ホーミングのスイッチ位置、pull-off より上）になる。`G10 L2` は FluidNC に永続保存されるので、**手で取った G54 のゼロもそこで消える**（cncjs に戻っても直らない。取り直しが要る）。
-- **変更**: `project.addsub.cutSetsWorkOffset`（既定 **false**、Cut パネルの「Set G54」）。オフなら koma は G-code をそのまま流すだけで、機械に設定済みの作業原点（cncjs や MachinePanel の「ここをゼロ」で取ったもの）で走る = 普通のセンダーと同じ。オンのときだけ従来どおり `G10 L2 P1`（`sequence.cutWorkOffsetLine()`、パネルに送る行を表示）。§7.1 の「継ぎ足しても G-code を書き出し直さない」運用は、`millOffset` を校正（Shot Sequence 設定の照準ボタン）してからオンにする。
-- koma が cut の前後に足す操作はこれだけ（`prepareGCode` はコメントと空行を落とすのみ、stream は 1 行→`ok`）。
+### Camera gizmo: Local / Global and Orbit (2026-10-01, §11.2)
+- **The coordinate system of the move arrows** is switched with `Local | Global` at the bottom right of the 3D view (app config `addsub.view.gizmoSpace`, default **Local**). Local = axes riding on the camera's orientation (Right/Left, Up/Down, Fwd/Back. The camera faces −Z, so Fwd = moving in along the line of sight). A click sends `jogStep` mm in the arrow's direction, X/Y/Z simultaneously with `$J=G91` (the rig's X/Y/Z are world axes, so the direction vector is the displacement as is). Global is, as before, the rig's X/Y/Z one axis at a time. The rotation rings (Pan/Tilt/Roll) are unchanged.
+- **Orbit handle** (yellow): rotates the whole camera around **the vertical axis through world X=0, Z=0**. `kinematics.ts orbitRigAxes(axes, deg, cal)` = rotates the center of rotation around the vertical axis and adds the same angle to pan (B) (R' = Ry(Δ)·R, so tilt / roll / height are unchanged, and a subject on the vertical axis stays at the same place on screen). One click = `jogStep`°, sending X, Z, B as a single relative jog (the path in between is a chord, not an arc). Displayed as a horizontal ring through the camera and a line for the vertical axis, with arrows on both sides of the camera on the ring. Not shown when the camera is on the vertical axis (radius under 20 mm) (it would be a plain pan).
+- Only Orbit does not send if the destination leaves `rigLimits` in X/Z, and shows the reason in the Box Rig info field for 3 seconds (because the computation depends on the true machine coordinates. The other arrows are left to FluidNC as before).
+- The vertical axis is the world origin. The default `rigOffset` has X/Z = 0, so it is the same as the rig's machine coordinates X=0, Z=0. Changing the X/Z of `rigOffset` shifts it from the machine coordinates.
+- Verified (headless Chromium, `navigator.serial` replaced by a fake FluidNC): Local's Fwd / Right become 3-axis jogs in the right directions, Global is one axis, Orbit moves X, Z, B keeping the radius, out-of-travel-limits is rejected. vitest has an orbit round-trip test. **Unverified on real hardware** (if the pan sign `rotarySigns.b` is reversed, Orbit makes the camera turn away from the vertical axis).
 
-### 3D ビューの修正とツールチップの切削時間（2026-10-01）
-- **カメラのモデルの向き**: `public/camera.fbx` はレンズが +Z 側（ボディ z −0.03〜0.005、レンズ z 0.005〜0.144）。カメラは −Z を向く約束（§10）なので、`AddsubVisualizer` でモデルを Y 軸まわりに 180° 回して載せる。姿勢の計算やジョグの矢印は触っていない。
-- **ツールパスの原点**: 以前は常に film 原点（未校正だと機械原点と同じ）に描いていたので、「Set G54」オフで手で取った作業原点で走らせると、工具先端のマーカー（MPos）とパスがずれて見えた。今は G-code が実際に走る作業原点に置く: 「Set G54」オフ = コントローラの今の WCO（`mill.mpos − mill.wpos`）、オン = `filmOriginMill(filmLift)`。world へは工具マーカーと同じ `millToWorld(…) + tableShift`。ミル未接続なら WCO は 0 扱い（機械原点）。
-- **shot ツールチップ**: 「Cut File」「Time to Cut」（`run.durationMs` = 最初の行の送出から Idle まで。途中停止は `(stopped at line a/b)`）。セルの cut 記録に run があればそれ、無ければ撮影時の `shot.cut`。
+### Box Rig coordinates in the shot tooltip (click to move, 2026-10-01)
+- At the end of the timeline's shot tooltip (`TimelineShot.vue` `printRigInfo`), the `shot.rig` at capture time (machine coordinates) is shown as **X/Y/Z = mm, A/B/C = °** (3 decimals, units from `RIG_DEFINITION.axisInfo`). **Clicking the header row ("Box Rig … Click to move") moves all axes, clicking an axis row moves only that axis** to that value (`sequence.recallRig(frame, layer, axes?)`. All axes is the same as the right-click "Move Rig to Shot Camera Position". With limits check, rejected while a sequence is running, failures are alerts). The block is not shown for shots without `shot.rig` (external paste, imports).
+- `recallRig` raises Y by "the filmLift added after capture", so when the displayed value (recorded value) and the destination differ, the hint shows `(Y +60 mm lift)` (a click on Y alone also goes to the raised value). If the rig is not connected, `Not connected`.
+- **Tweeq side (generic, can go back to main)**: `v-tooltip="{content, html: true, actions: {name: fn}}"`. Elements with `data-tooltip-action="name"` in the html become clickable (background on hover, `cursor: pointer`), and a tooltip with `actions` does not close while the pointer is on it (kept if the pointer gets on within 150 ms of leaving the element). A tooltip without `actions` closes immediately as before.
+- Side effect: the tooltip of a shot with rig grabs the pointer when moving upward, so **going straight up to a cell of the layer in the row above leaves the previous tooltip** (moving off sideways closes it in 150 ms).
+- Verified (Playwright, a dummy shot and fake `rig.client` / `rig.moveTo`): display, hover keeping, the target passed to `moveTo` for clicks on all axes / Y only / B only (including lift), alerts for out of travel limits and not connected, rows outside actions do nothing. Movement on real hardware not done.
 
-### カメラギズモ: Local / Global と Orbit（2026-10-01、§11.2）
-- **移動の矢印の座標系**を 3D ビュー右下の `Local | Global` で切り替える（app config `addsub.view.gizmoSpace`、既定 **Local**）。Local = カメラの向きに乗った軸（Right/Left・Up/Down・Fwd/Back。カメラは −Z を向くので Fwd = 視線方向へ寄る）。クリックで矢印の向きに `jogStep` mm、X/Y/Z を同時に `$J=G91` で送る（リグの X/Y/Z は world 軸なので、向きのベクトルがそのまま移動量）。Global は従来どおりリグの X/Y/Z を 1 軸ずつ。回転のリング（Pan/Tilt/Roll）は変えていない。
-- **Orbit ハンドル**（黄）: **world の X=0, Z=0 を通る縦軸**まわりにカメラごと回す。`kinematics.ts orbitRigAxes(axes, deg, cal)` = 回転中心を縦軸まわりに回し、パン（B）を同じ角度だけ足す（R' = Ry(Δ)·R なので tilt / roll / 高さは不変、縦軸上の被写体は画面の同じ位置に残る）。1 クリック = `jogStep`°、X・Z・B を 1 本の相対ジョグで送る（途中の軌跡は弧でなく弦）。表示はカメラを通る水平のリングと縦軸の線、リング上のカメラの両側に矢印。カメラが縦軸の上（半径 20 mm 未満）では出さない（ただのパンになる）。
-- Orbit だけは行き先が `rigLimits` の X/Z を出るなら送らず、Box Rig の情報欄に理由を 3 秒出す（計算が機械座標の真値に依存するため。他の矢印は従来どおり FluidNC 任せ）。
-- 縦軸は world 原点。既定の `rigOffset` は X/Z = 0 なのでリグの機械座標 X=0, Z=0 と同じ。`rigOffset` の X/Z を変えると機械座標とはずれる。
-- 確認済（ヘッドレス Chromium、`navigator.serial` を偽の FluidNC に差し替え）: Local の Fwd / Right が向きどおりの 3 軸ジョグになる、Global は 1 軸、Orbit は半径を保って X・Z・B が動く、可動域外は拒否。vitest に orbit の往復テスト。**実機では未確認**（パンの符号 `rotarySigns.b` が逆だと Orbit でカメラが縦軸から外を向いていく）。
+### Tabs for the bottom-left pane (2026-10-02)
+- The bottom-left panels (all stacked vertically and scrolled) were made into two columns in the style of Blender's Properties editor. Left is a vertical tab strip one icon wide, right is the panel of the selected tab. The tabs from the top: **Tool** (tool switching + Tool Options) / Shot Sequence / Cut / Plan / Box Rig / Mill / LED Wall / Houdini Live / Camera Control / Retakes.
+- **Tweeq side (generic, can go back to main)**: `Tq.PaneTabs` (`name` = the key under which the selected tab is saved in app config, `defaultTab`) and `Tq.PaneTab` (`id` / `label` / `icon`). `dev_modules/tweeq/src/PaneTabs/`. Unselected tabs are only hidden, not unmounted (state inside panels, e.g. MachinePanel's target being edited, is kept). Scrolling is per tab, and the position is remembered too. The label appears in the icon's tooltip.
+- Added `placement` to tooltips (`v-tooltip="{content, placement: 'right'}"`, default `top` as before). Because showing it above for vertically stacked icons covers the icon one above and steals its click.
+- **Groups inside a tab cannot be collapsed** (user's decision): just a heading and fully open contents. `Tq.PaneTab` provides `ParameterGroupCollapsibleKey` as `false`, and the `Tq.ParameterGroup`s inside have no chevron, clicks disabled, always expanded (previously saved collapsed state is ignored. The saved value is not deleted). `ParameterGroup`s outside tabs collapse as before. To change it per group, use the `collapsible` prop.
+- Machine icons are held in one place, `MachineDefinition.icon` (2026-10-08): mill = `mdi:screw-machine-flat-top`, Box Rig = `game-icons:mechanical-arm`. The title bar's connection icons, the bottom-left tabs, and the MachinePanel headings all read this (previously only the title bar had a circular saw). The circular saw `mdi:saw-blade` is only for "cutting" operations (the Cut tab, the Cut panel, the Cut button in the center of the title bar, the cell badge).
+- **The Plan panel's rig axes are 2 rows × 3 columns**: `Position` (X Y Z, mm) and `Rotation` (A B C = tilt / pan / roll, °). Units appear in the row's tooltip, and the fields contain only numbers (`-560.125` fits in a width of ~57 px). The handling of values (`step` 0.001, clamped to the travel limits, unset is semi-transparent) is unchanged.
+- **MachinePanel axis cells**: − / + are grouped into one with `Tq.InputGroup`, and the per-axis home button is placed slightly apart to its right (directly below the "go" button of the row above). The heading row is now just name + lamp / Machine coordinate / zero / set, and fits in an 80 px cell.
+- Verified with headless Chromium (no devices): switching the 10 tabs, per-tab scroll position, the same tab after reload, the tooltip appearing on the right without covering the neighboring tab, groups saved as collapsed also shown open.
 
-### shot ツールチップの Box Rig 座標（クリックで移動、2026-10-01）
-- タイムラインの shot ツールチップ（`TimelineShot.vue` `printRigInfo`）の末尾に、撮影時の `shot.rig`（機械座標）を **X/Y/Z = mm、A/B/C = °**（小数 3 桁、単位は `RIG_DEFINITION.axisInfo`）で出す。**見出し行（"Box Rig … Click to move"）をクリックすると全軸、各軸の行をクリックするとその軸だけ**がその値へ動く（`sequence.recallRig(frame, layer, axes?)`。全軸は右クリックの「Move Rig to Shot Camera Position」と同じ。limits check あり、シーケンス実行中は拒否、失敗は alert）。`shot.rig` の無いショット（外部 paste、取り込み）にはブロックを出さない。
-- `recallRig` は Y を「撮影後に足した filmLift」ぶん持ち上げるので、表示値（記録値）と行き先が違うときはヒントに `(Y +60 mm lift)` と出す（Y だけのクリックも持ち上げた値へ行く）。リグ未接続なら `Not connected`。
-- **Tweeq 側（汎用、main に戻せる）**: `v-tooltip="{content, html: true, actions: {name: fn}}"`。html 内の `data-tooltip-action="name"` の要素がクリック可能になり（hover で背景、`cursor: pointer`）、`actions` を持つツールチップはポインタが乗っている間は閉じない（要素から離れて 150 ms 以内に乗れば維持）。`actions` の無いツールチップは従来どおり即閉じ。
-- 副作用: rig つきの shot のツールチップは上へ動くとポインタを掴むので、**上の段のレイヤーのセルへまっすぐ上がると前のツールチップが残る**（横に外せば 150 ms で閉じる）。
-- 確認済（Playwright、仮の shot と偽の `rig.client` / `rig.moveTo`）: 表示、hover 維持、全軸 / Y だけ / B だけのクリックで `moveTo` に渡る target（lift 込み）、可動域外と未接続の alert、アクション外の行は無反応。実機での移動は未。
+### Spindle test run and Feed rate slider (2026-11-03)
+The Mill tab has a **Spindle** row (`MachinePanelOptions.spindle`, a switch + S value). It sends `M3 S<value>` / `M5` as ordinary lines (S is a 0–1000 slider = `speed_map: 0=0% 1000=100%` in the AST200's config.yaml, `panel.spindle.maxSpeed`. Saved in `machine.mill.spindleTestSpeed`. Fusion's output S5000 saturates at 100%). As with coolant, the state is tracked from the lines koma sent (`spindleAfterLine`, also follows the cutting G-code). Off on reset / alarm / disconnect; reverted if the line is rejected. Changing S while spinning re-sends on confirm. The switch is disabled while streaming, during Hold / Door, and when unidentified. The −10 / −1 / +1 / +10 buttons of the Override row were replaced by a **Feed rate** slider (10–200 %, `machine.setFeedOverride`. Sends the difference from the reported value as ±10 / ±1 realtime characters), and rapid was split off into a **Rapid rate** row.
+### Dust collector on/off (2026-10-16)
+The dust collector's photocoupler input (Spin-in) is wired to the PiBot's MOSFET output io.4 and is driven by FluidNC's coolant output (**M8 = on / M9 = off**). The cutting G-code also turns it on/off, but a manual toggle was added to the Mill tab too.
+- **Generic side (can go back to main)**: `MachinePanelOptions.outputs` (`{flood?: string, mist?: string}` = names of what is wired. If absent, the row is not shown at all) → one row per output in MachinePanel (below Override. **The row label is the wiring name itself**, the content is a single `Tq.InputSwitch`. User's decision: a plain toggle, not an "Outputs" heading or buttons). The machine store has `coolant: {flood, mist}` and `setCoolant(which, on)` (flood is M8 / M9, mist is M7 / M9. M9 turns both off, so if the other one was on it is re-sent. It is ordinary G-code going through the line queue, so while streaming = `machine.busy` the switch is disabled).
+- **koma holds the state** (user's decision, 2026-10-16): at first, on real hardware **the switch never updated** (it was read from `A:`). Now `coolant` is tracked from "the lines koma sent": on every `sent` event, `utils/fluidnc/status.ts coolantAfterLine(line, state)` picks up M7 / M8 / M9 (switch, hand-typed, and streamed G-code alike. It does not react to M80 / M98 / `X8`). Reset turns both off, disconnect also turns them off. The status `A:` (`parseCoolant`, only present in reports that carry `Ov:`) **only works in the "on" direction** (if `A:F` arrives, turn it on. Its absence does not turn it off). FluidNC builds `A:` by reading the pin back, so on real hardware where the output pin's read-back (apparently) does not reflect the command, without this it would flip back to off by itself after a few reports.
+- addsub: `MILL_DEFINITION.panel.outputs = {flood: 'Dust collector'}` (`config.ts`).
+- Verified with headless Chromium + a fake FluidNC (a version that does not return `A:`): switch → sends `M8` and stays on while `Ov:`-only reports keep coming, streaming `… M8 … M5 M9` with `mill.stream` makes the switch follow, `A:F` arriving turns it on, and it does not turn off when `A:` disappears afterwards. vitest covers `parseCoolant` / `coolantAfterLine`. **Whether io.4 actually turns on with M8 on real hardware is unverified.**
 
-### 左下ペインのタブ化（2026-10-02）
-- 左下のパネル群（縦に全部並べてスクロールしていた）を、Blender の Properties エディタ風の 2 カラムにした。左がアイコン 1 個ぶんの幅の縦タブ、右が選んだタブのパネル。タブは上から **Tool**（ツールの切り替え + Tool Options）/ Shot Sequence / Cut / Plan / Box Rig / Mill / LED Wall / Houdini Live / Camera Control / Retakes。
-- **Tweeq 側（汎用、main に戻せる）**: `Tq.PaneTabs`（`name` = 選択中のタブを app config に保存するキー、`defaultTab`）と `Tq.PaneTab`（`id` / `label` / `icon`）。`dev_modules/tweeq/src/PaneTabs/`。選んでいないタブは unmount せず隠すだけ（パネル内の状態、たとえば MachinePanel の編集中のターゲットが残る）。スクロールはタブごとで、位置も覚える。ラベルはアイコンのツールチップに出る。
-- ツールチップに `placement` を追加（`v-tooltip="{content, placement: 'right'}"`、既定は従来どおり `top`）。縦に並んだアイコンで上に出すと、1 つ上のアイコンに被さってクリックを奪うため。
-- **タブの中のグループは折りたためない**（ユーザー指定）: 見出しと、全部開いた中身だけ。`Tq.PaneTab` が `ParameterGroupCollapsibleKey` を `false` で provide し、中の `Tq.ParameterGroup` は chevron 無し・クリック無効・常に展開になる（以前に折りたたんで保存された状態は無視。保存値は消さない）。タブの外の `ParameterGroup` は従来どおり折りたためる。グループ単位で変えるなら `collapsible` prop。
-- 機械のアイコンは `MachineDefinition.icon` に 1 か所で持つ（2026-10-08）: フライス盤 = `mdi:screw-machine-flat-top`、Box Rig = `game-icons:mechanical-arm`。タイトルバーの接続アイコン・左下のタブ・MachinePanel の見出しはすべてこれを読む（以前はタイトルバーだけ丸鋸だった）。丸鋸 `mdi:saw-blade` は「切削」の操作（Cut タブ・Cut パネル・タイトルバー中央の Cut ボタン・セルのバッジ）専用。
-- **Plan パネルのリグ軸は 2 行 × 3 カラム**: `Position`（X Y Z、mm）と `Rotation`（A B C = tilt / pan / roll、°）。単位は行のツールチップに出し、欄には数値だけ（幅 ~57 px に `-560.125` が収まる）。値の扱い（`step` 0.001、可動域でクランプ、未設定は半透明）は変えていない。
-- **MachinePanel の軸セル**: − / + は `Tq.InputGroup` で 1 つにまとめ、軸ごとのホームボタンはその右に少し離して置いた（上の段の「go」ボタンの真下）。見出しの段は 名前 + ランプ / Machine 座標 / zero / set だけになり、80 px のセルに収まる。
-- 確認はヘッドレス Chromium（機器なし）: 10 タブの切り替え、タブごとのスクロール位置、リロード後も同じタブ、ツールチップが右に出て隣のタブを塞がない、折りたたんで保存済みのグループも開いて出る。
+### MachinePanel axis cells (2026-10-02)
+Box Rig and the mill use the same cell (the row layout is abolished). `MachineDefinition.panel` has only `gridColumns` (default 3) and `showFeed`.
 
-### スピンドルの試運転と Feed rate のスライダー（2026-11-03）
-Mill タブに **Spindle** の行（`MachinePanelOptions.spindle`、スイッチ + S 値）。`M3 S<値>` / `M5` を普通の行として送る（S は 0–1000 のスライダー = AST200 の config.yaml の `speed_map: 0=0% 1000=100%`、`panel.spindle.maxSpeed`。`machine.mill.spindleTestSpeed` に保存。Fusion の出力 S5000 は頭打ちで 100%）。状態は coolant と同じく koma が送った行から追う（`spindleAfterLine`、切削の G-code にも追従）。reset / alarm / 切断でオフ、行が拒否されたら戻す。回転中に S を変えると確定時に送り直す。streaming 中・Hold / Door 中・未識別はスイッチ無効。Override 行の −10 / −1 / +1 / +10 ボタンは **Feed rate** のスライダー（10–200 %、`machine.setFeedOverride`。報告された値からの差を ±10 / ±1 のリアルタイム文字で送る）に置き換え、rapid は **Rapid rate** の行に分けた。
+- **Cell row 1**: axis name + limit lamp (gray. While that switch is active, yellow together with the axis name) | **Machine coordinate** (small gray number, display only) | zero here / Set… (both `G10 L20`, affecting the Work coordinate).
+- **Row 2**: **Work coordinate** input + aim button (as before: editing holds the value as a target, and the aim button sends `$J=G90 G21 <axis><value> F<jogFeed>` = an absolute jog in work coordinates. The slider range is the `limits` prop (machine coordinates) minus WCO).
+  - **People operate Work coordinates; Machine coordinates are read-only** (user's decision). Box Rig's Machine origin is Y at the very top and X/Z at the center of the frame; the Work origin is the center of the bottom face of the 60 mm square workpiece. It first shipped with Machine as the input, but was fixed the same day.
+- **Row 3**: − / + (`jogStep`) and **homing for that axis** (`$H<axis>`, directly below the aim button).
+- The "Limits" row and the "Work" row (Zero all here / Go to 0) are removed. For inputs other than limits (Probe / Door etc.), an "Inputs" row appears only while they are active.
+- **Home row**: `XYZ` / `ABC` / `All`. The groups are set by the machine definition (`MachineDefinition.panel.homeGroups`, `{label, steps}`). `steps` are procedures run in order, each a single axis (`$HX`) or a set of axes homed simultaneously (`$H=XZ`). The mill has only `All`.
+  - **Box Rig's `XYZ` = `$HY` → `$H=XZ`** (raise the hanging vertical axis first, then X and Z simultaneously. User's decision, 2026-10-02). `ABC` = `$H=ABC` (3 axes simultaneously. Until 2026-10-22 it was sequential `$HA` → `$HB` → `$HC`). `All` = `$H` (the config's homing cycle order).
+  - Each step waits for `ok` (= that step's homing finished) before sending the next. FluidNC v3.9.9 has no `$HXYZ` command (the earlier `machine.home(axes)` sent this for multiple axes, so it did not go through). `$H=<axes>` ignores the config's cycle order and moves the specified axes simultaneously. Homing with axes specified requires `allow_single_axis` in each axis's config.
+- Verified without hardware (Playwright + 2 fake FluidNC units): display, `Pn:` turning the lamp and axis name yellow, XYZ → `$HY` `$H=XZ`, ABC → `$H=ABC`, axis home → `$HY`, edit Work coordinate → Go → `$J=G90 G21 X10 …` (the gray Machine coordinate follows with a value offset by WCO). **Unverified on real hardware** (whether the homing order is safe for the rig, the `allow_single_axis` settings).
 
-### 集塵機の on/off（2026-10-16）
-集塵機のフォトカプラ入力（Spin-in）は PiBot の MOSFET 出力 io.4 につながっていて、FluidNC のクーラント出力（**M8 = on / M9 = off**）で動く。切削の G-code の中でも on/off するが、手動のトグルも Mill タブに置いた。
-- **汎用側（main に戻せる）**: `MachinePanelOptions.outputs`（`{flood?: string, mist?: string}` = 配線されているものの名前。無ければ行ごと出ない）→ MachinePanel に出力ごとに 1 行（Override の下。**行のラベルが配線名そのもの**、中身は `Tq.InputSwitch` 1 つ。ユーザー指定: 「Outputs」の見出しやボタンではなく素のトグル）。機械ストアに `coolant: {flood, mist}` と `setCoolant(which, on)`（flood は M8 / M9、mist は M7 / M9。M9 は両方消えるので、もう片方が点いていたら送り直す。行キューを通る普通の G-code なので、streaming 中 = `machine.busy` はスイッチ無効）。
-- **状態は koma 側が持つ**（ユーザー指定、2026-10-16）: 最初は実機で **スイッチが一向に更新されなかった**（`A:` から読んでいた）。今は `coolant` を「koma が送った行」から追う: `sent` イベントごとに `utils/fluidnc/status.ts coolantAfterLine(line, state)` で M7 / M8 / M9 を拾う（スイッチ・手打ち・ストリーミングの G-code すべて。M80 / M98 / `X8` には反応しない）。reset で両方オフ、切断でもオフ。ステータスの `A:`（`parseCoolant`、`Ov:` 付きのレポートにだけ載る）は **点いている方向にしか効かない**（`A:F` が来たらオンにする。無くてもオフにはしない）。FluidNC はピンを読み戻して `A:` を作るので、出力ピンの読み戻しが指令を反映しない（らしい）実機ではこれが無いと数レポートで勝手にオフに戻る。
-- addsub: `MILL_DEFINITION.panel.outputs = {flood: 'Dust collector'}`（`config.ts`）。
-- 確認はヘッドレス Chromium + 偽の FluidNC（`A:` を返さない版）: スイッチ → `M8` 送信・`Ov:` のみのレポートが続いてもオンのまま、`mill.stream` で `… M8 … M5 M9` を流すとスイッチが追従、`A:F` が来ればオン、その後 `A:` が消えてもオフにならない。vitest に `parseCoolant` / `coolantAfterLine`。**実機で io.4 が M8 で入るかは未確認。**
+### The Error row is always shown (2026-11-03)
+MachinePanel's Error row is always shown and takes one row of height, blank when there is nothing (so the rows below do not move). Alarm uses the same row, with red text and an Unlock button (long text is truncated, full text in the tooltip).
 
-### MachinePanel の軸セル（2026-10-02）
-Box Rig もフライス盤も同じセル（行レイアウトは廃止）。`MachineDefinition.panel` は `gridColumns`（既定 3）と `showFeed` だけ。
+### The hand-typed G-code row is below Step (2026-10-07)
+- MachinePanel's "G-code" row (one-line input + a chevron at the right end for a log of the last 12 lines) was placed **right below Step** (both Box Rig / Mill tabs). The input and Send were removed from the title bar's machine popover, leaving only connect, Unlock, Home and the log. The progress row during streaming was renamed "Streaming" (to avoid duplicating "G-code").
+- **Sending is only by Enter or the Send button (2026-10-17)**: previously it was sent on `Tq.InputString`'s `@confirm`, but InputString **emits confirm on blur too**, so merely looking away from a half-typed line sent it to the machine. Now it is sent by `@keydown.enter.capture` on the row's `div` and an `mdi:send` button (disabled when not connected or empty). InputString's confirm means the value was committed (including blur), so do not use `@confirm` for command input. Two traps: (1) **without capture, the typed line comes back** — InputString's own Enter handling schedules `nextTick(display = local = model)` first, so even if the model is emptied later in bubble, the old text is written back and emitted to the parent. (2) **A focused InputString does not display model changes from outside**, and `InputButton` does not take focus because of `mousedown.prevent`, so the text remains even when sent with the Send button → after sending, `blur()` → `select()` to empty it and return the cursor. Verified with Playwright (fake connection, not sent on blur / sent and emptied by Enter and Send / can keep typing).
+- **Restart button (2026-10-17)**: next to Soft Reset (Ctrl-X), **Restart = `$Bye`** (reboots the ESP32, same as power-cycling. Re-reads config.yaml, homing is lost). `FluidNCClient.restart()` sends `$Bye` as a line and treats the returning board's banner dropping the pending with `disconnected: Controller reset` as completion (an `ok` is also accepted, timeout at 8 s). The port stays open (the USB-UART is an external chip, so it does not drop); when it comes back, the `reset` event → "Controller reset" in the log. **It does not work during Hold, since line commands are not processed** (Reset first). For that reason it is not in the Resume / Reset pair for the title bar's "unidentified (in Hold)". It appears in MachinePanel's Hold section and in the bottom button row (common to Box Rig / Mill). **Unverified on real hardware** (whether `$Bye` returns `ok`, whether `?` during reboot is merely ignored).
+- **Status reports removed from the log (2026-10-17)**: the responses `<Idle|MPos:…>` to `?` polling (200 ms) went into the log as `rx`, so responses to `$#` etc. scrolled away instantly and were unreadable. The `line` handler in `machine.ts` drops `classifyLine(l).type === 'status'` (coordinates are shown in the axis cells, so no information is lost). `?` itself and the other realtime characters (`!` `~` `^X`) never appeared in the log. The log is made selectable/copyable with `user-select: text` (Tweeq's reset is `user-select: none`), with a "Copy log" button left of the chevron (all 500 retained lines to the clipboard). The `<pre>` in the title bar popover is also selectable.
+- **Homing's `ok` does not time out (2026-10-17)**: for `$H` / `$HA` / `$H=XZ`, FluidNC returns `ok` only when the cycle completes, so the client default of 10 s (for detecting a dead link) produced `No "ok" within 10000 ms for "$HA"` (found during real-hardware homing of ABC). `machine.send` passes `timeout: 0` for lines starting with `$H` (both the Home row and hand-typed). Failure still comes back as `ALARM:N`, disconnection as `disconnected`.
+- **The earlier Console row was never displayed even once**: when used without specifying `console?: boolean`, Vue casts the boolean prop to `false`, so `$props.console !== false` was always false. Default set to `true` with `withDefaults`.
+- `parseBuildInfo` also accepts `[MSG:INFO: Machine: X]` (with a level), and if there is `[MSG: Board: …]` it puts it in `BuildInfo.board` and shows it in the connection log like `(PiBot V588)`. This was done when the AST200's controller was switched back to the PiBot V5.88 Ultra (2026-10-07). Identification itself is as before: `name:` match (`AST200`) → no name → something Grbl-like = mill.
+- Verified with headless Chromium (no devices): the order Step → G-code → Feed in both tabs, the chevron, no Send in the popover. vitest covers `$I` with a level / the Board line. **Auto-connect with the real Ultra is unverified.** Note: the `yarn dev` (5555) in development has kept returning the old MachinePanel after file changes (restarting on another port served the new code). If a reload does not show a change, restart vite.
 
-- **セル 1 段目**: 軸名 + リミットのランプ（灰。そのスイッチが active の間は軸名ごと黄）｜ **Machine 座標**（灰の小さい数字、表示だけ）｜ ここをゼロ / Set…（どちらも `G10 L20`、Work 座標に効く）。
-- **2 段目**: **Work 座標**の入力 + 照準ボタン（従来どおり: 編集するとターゲットとして保持し、照準ボタンで `$J=G90 G21 <軸><値> F<jogFeed>` = 作業座標の絶対ジョグ。スライダーの範囲は `limits` prop（機械座標）から WCO を引いたもの）。
-  - **人が操作するのは Work 座標、Machine 座標は読むだけ**（ユーザー指定）。Box Rig の Machine 原点は Y が一番上・X/Z が枠の中央、Work 原点は 60 角のワークの底面の中心。最初 Machine を入力にして出したが、同日に直した。
-- **3 段目**: − / +（`jogStep`）と、**その軸のホーミング**（`$H<軸>`、照準ボタンの真下）。
-- 「Limits」行、「Work」行（Zero all here / Go to 0）は削除。limit 以外の入力（Probe / Door など）は、active の間だけ「Inputs」行が出る。
-- **Home 行**: `XYZ` / `ABC` / `All`。グループは機械の定義（`MachineDefinition.panel.homeGroups`、`{label, steps}`）で決める。`steps` は順に実行する手順で、1 軸（`$HX`）か、同時にホーミングする軸の組（`$H=XZ`）。フライス盤は `All` だけ。
-  - **Box Rig の `XYZ` = `$HY` → `$H=XZ`**（吊り下げの縦軸を先に上げてから、X と Z を同時に。ユーザー指定、2026-10-02）。`ABC` = `$H=ABC`（3 軸同時。2026-10-22 までは `$HA` → `$HB` → `$HC` の順送り）。`All` = `$H`（config のホーミングサイクル順）。
-  - 各手順は `ok`（= その手順のホーミング完了）を待ってから次を送る。FluidNC v3.9.9 に `$HXYZ` というコマンドは無い（以前の `machine.home(axes)` は複数軸でこれを送っていたので通らなかった）。`$H=<軸>` は config のサイクル順を無視して指定した軸を同時に動かす。軸を指定するホーミングは、各軸の config に `allow_single_axis` が要る。
-- 確認はハード無し（Playwright + 偽の FluidNC 2 台）: 表示、`Pn:` でランプと軸名が黄、XYZ → `$HY` `$H=XZ`、ABC → `$H=ABC`、軸のホーム → `$HY`、Work 座標を編集 → Go → `$J=G90 G21 X10 …`（灰の Machine 座標は WCO ぶんずれた値で追従）。**実機では未確認**（ホーミングの順番がリグにとって安全か、`allow_single_axis` の設定）。
+### Box Rig is handled in Work coordinates (2026-10-02)
+The user's premise: **Box Rig's Machine coordinates have Y at the very top and X/Z at the center of the frame; Work coordinates (G54) have their origin at the center of the bottom face of the 60 mm square workpiece. What people explicitly operate is Work coordinates, not Machine coordinates. What goes into project.json is also Work coordinates.**
 
-### Error 行は常時表示（2026-11-03）
-MachinePanel の Error 行は常に出して 1 行分の高さを取り、何も無ければ空欄（下の行が動かないように）。Alarm も同じ行で、赤字と Unlock ボタンが出る（長い文は省略、全文はツールチップ）。
+- **Rig coordinates in project.json are Work coordinates**: `plan[layer][frame].rig`, `shot.rig` (live / backup / `_trash`), `parkPose`. `project.addsub.rigStorage: 'work'` marks this. The `rig` of the inbox `setPlan`, and the plans `scripts/addsub-zstep.mjs` reads and writes, are also Work coordinates. (2026-10-25: plans became **Calibrated** = the frame with the distortion correction removed from Work. Until a correction is recorded the values are the same. `shot.rig` / `parkPose` remain Work. See "Box Rig 4-point distortion correction" below)
+- **What stays in machine coordinates**: `rigLimits` (physical travel limits, so they do not move with the Work origin), `calibration.rigOffset` / `rotaryZero` (= the machine coordinates of the Work origin), the controller's status, the moves koma sends (`G53`). The `axes` of Houdini's `rig:pose` and `frame: "rig"` also remain machine coordinates (unchanged).
+- Conversion is in `src/addsub/stores/rigWork.ts` (`toWork` / `toMachine` / `axisToWork` / `axisToMachine`, rounded to 3 decimals): machine = Work + offset. Converted to machine coordinates right before moving (Go to Plan, sequence, recall, park, auto move after shooting), and for travel-limit / shoot condition checks and the 3D view. The record at capture time and "Plan from current" are converted to Work and saved.
+- **Work origin = world origin**: the controller's WCO (`machine.wco`, null until the first `WCO:` from `?` arrives) becomes `calibration.rigOffset` for X/Y/Z and `calibration.rotaryZero` for A/B/C. While the rig is connected (identified, after the project has finished opening), it is copied into the project every time the controller's value changes. koma never writes back to the controller. While disconnected, the last seen value is used for conversion.
+  - The 3D view origin, the Orbit vertical axis (world X=0, Z=0), IK from previz camera poses, and the LED layout of `frame: "rig"` in `set.json` are all based on "the center of the workpiece's bottom face".
+  - kinematics: head angle = (machine angle − `rotaryZero`) × `rotarySigns`. Work 0 of A/B/C = camera straight (tilt / pan / roll = 0).
+- **Re-taking the Work zero physically moves the saved Plan / shot positions together with the workpiece** (the numbers stay, the destination in machine coordinates changes). If the destination leaves the travel limits, the limits check before moving stops it. If the controller's G54 is reset to 0, Work = Machine and Plan destinations shift wholesale (not stopped if the values fit within the travel limits), so **if the zero is lost, re-take it before moving**.
+- **Conversion of old files** (`migrateAddsubData`, project.json without `rigStorage`): on open, everything is converted with Work = machine − the file's `rigOffset` / `rotaryZero`, and `rigRebase` is set. In case that offset differed from the controller's actual value (e.g. still the default [0, −1300, 0] that was never copied), the next time the controller reports WCO the saved values are re-shifted **so that positions in machine coordinates do not change** (`shiftStoredRigAxes`, undo history is cleared). Until then, the numbers in the panel are values under the provisional offset. Newly created projects are not re-shifted. Before conversion, the original `project.json` is kept once in the project folder as `project.machine-coords.json` (`stores/project.ts` `keepCopy`).
+  - Opening a converted file with an old koma build reads the Work values as machine coordinates. Always open with a new build on the shooting machine. `addsub-zstep.mjs` stops if it is about to write a plan to a file without `rigStorage` (open it in koma first).
+- Plan panel traps (Tweeq's `InputNumber`): (1) it quantizes the displayed value to step and emits it back, so merely selecting an interpolated frame turned it into a key → an emit differing from the displayed value by less than 0.0005 is not treated as an edit. (2) **It clamps the new value with the pre-update min / max and emits it back** (the sync watchers run in the props' update order). When the offset changes, the value and range change at the same time, so the Plan of the selected frame was rewritten to the edge of the old range → the Plan panel turns off `clampMin` / `clampMax` and clamps in `setAxis` only on an actual edit.
+- Verified (headless Chromium, fake FluidNC, WCO = X −100 / Y −500): open an old machine-coordinate file → converted to Work (−123.456 → −23.456), "Plan from current" is stored in Work, Go for Plan (20, −60, 300) → `G53 G1 X-80 Y-560 Z300`, the shoot condition wording, re-shifting from the provisional offset [0, −1300, 0] (values do not break even with the Plan panel open), saved values unchanged when WCO is changed to Y −480, input outside travel limits clamps to the edge. vitest covers conversion, re-shifting, `rotaryZero`. **Real hardware, recording of `shot.rig` at capture, recall, replay, and park are unverified.**
 
-### 手打ち G-code の行は Step の下（2026-10-07）
-- MachinePanel の「G-code」行（1 行入力 + 右端の chevron で直近 12 行のログ）を **Step のすぐ下**に置いた（Box Rig / Mill 両タブ）。タイトルバーの機械ポップオーバーからは入力と Send を外し、接続・Unlock・Home とログだけにした。ストリーミング中の進捗行は「Streaming」に改名（「G-code」の重複を避けるため）。
-- **送出は Enter か Send ボタンだけ（2026-10-17）**: 以前は `Tq.InputString` の `@confirm` で送っていたが、InputString は **blur でも confirm を emit する**ので、打ちかけの行から目を離しただけで機械に飛んでいた。今は行の `div` で `@keydown.enter.capture` と `mdi:send` のボタン（未接続・空欄では無効）で送る。InputString の confirm は値の確定（blur 含む）の意味なので、コマンド入力に使うときは `@confirm` を使わない。罠 2 つ: (1) **capture にしないと打った行が戻ってくる** — InputString 自身の Enter 処理が `nextTick(display = local = model)` を先に予約するので、bubble で後からモデルを空にしても古い文字が書き戻されて親に emit される。(2) **フォーカス中の InputString は外からのモデル変更を表示しない**し、`InputButton` は `mousedown.prevent` でフォーカスを奪わないので、Send ボタンで送っても文字が残る → 送出後に `blur()` → `select()` で空にしてカーソルを戻す。確認は Playwright（偽の接続、blur で送らない / Enter と Send で送って空になる / 続けて打てる）。
-- **Restart ボタン（2026-10-17）**: Soft Reset（Ctrl-X）の隣に **Restart = `$Bye`**（ESP32 の再起動、電源を入れ直したのと同じ。config.yaml を読み直し、ホーミングは失われる）。`FluidNCClient.restart()` は `$Bye` を行として送り、戻ってきた基板のバナーが pending を `disconnected: Controller reset` で落とすのを完了とみなす（`ok` が来ればそれでも可、8 秒で timeout）。ポートは開いたまま（USB-UART は外付けチップなので落ちない）、戻れば `reset` イベント → ログに「Controller reset」。**Hold 中は行コマンドが処理されないので効かない**（先に Reset）。そのためタイトルバーの「未識別（Hold 中）」の Resume / Reset の組には入れていない。MachinePanel の Hold セクションと最下段のボタン列（Box Rig / Mill 共通）に出る。**実機未確認**（`$Bye` に `ok` が返るか、再起動中の `?` が無視されるだけで済むか）。
-- **ログからステータスレポートを除いた（2026-10-17）**: `?` のポーリング（200 ms）の応答 `<Idle|MPos:…>` が `rx` としてログに入り、`$#` の応答などが一瞬で流れて読めなかった。`machine.ts` の `line` ハンドラが `classifyLine(l).type === 'status'` を捨てる（座標は軸セルに出ているので情報は失わない）。`?` 自体と他の realtime 文字（`!` `~` `^X`）は以前からログに出ない。ログは `user-select: text` で選択・コピーできるようにし（Tweeq のリセットが `user-select: none`）、chevron の左に「Copy log」ボタン（保持している 500 行全部をクリップボードへ）。タイトルバーのポップオーバーの `<pre>` も選択可。
-- **ホーミングの `ok` はタイムアウトしない（2026-10-17）**: `$H` / `$HA` / `$H=XZ` は FluidNC がサイクル完了時にだけ `ok` を返すので、クライアント既定の 10 秒（死んだリンク検出用）で `No "ok" within 10000 ms for "$HA"` になっていた（ABC の実機ホーミングで発覚）。`machine.send` が `$H` で始まる行には `timeout: 0` を渡す（Home 行・手打ちどちらも）。失敗は従来どおり `ALARM:N`、切断は `disconnected` で返る。
-- **以前の Console 行は一度も表示されていなかった**: `console?: boolean` を付けずに使うと Vue が boolean prop を `false` に cast するので、`$props.console !== false` が常に偽だった。`withDefaults` で既定 `true` に。
-- `parseBuildInfo` は `[MSG:INFO: Machine: X]`（レベル付き）も受け、`[MSG: Board: …]` があれば `BuildInfo.board` に入れて接続ログに `(PiBot V588)` のように出す。AST200 のコントローラを PiBot V5.88 Ultra に戻した時点（2026-10-07）の対応。識別そのものは従来どおり `name:` 一致（`AST200`）→ 名前無し → Grbl っぽいもの = mill。
-- 確認はヘッドレス Chromium（機器なし）: 両タブで Step → G-code → Feed の並び、chevron、ポップオーバーに Send が無い。vitest に `$I` のレベル付き / Board 行。**実機の Ultra での自動接続は未確認。** 注意: 開発中の `yarn dev`（5555）はファイル変更後も古い MachinePanel を返し続けたことがある（別ポートで立て直すと新しいコードが出た）。リロードで変更が出ないときは vite を再起動する。
+### Reducing settings: film coordinates, blocks, and mill offsets abolished (2026-10-16)
+By the user's decision, "unnecessary settings" were removed. **koma applies no offset to G-code and just sends it**, and coordinates are unified into world (= Box Rig's Work coordinates) alone.
 
-### Box Rig は Work 座標で扱う（2026-10-02）
-ユーザーの前提: **Box Rig の Machine 座標は Y が一番上・X/Z が枠の中央、Work 座標（G54）は 60 角のワークの底面の中心が原点。人が明示的に操作するのは Work 座標で、Machine 座標ではない。project.json に入れるのも Work 座標。**
+- **Film coordinates abolished, film ≡ world**. `coords.ts` has only `worldToRig` / `rigToWorld` and the cyclic permutation between the mill's Work coordinates ↔ world (`millToWorld(m) = (m.y, m.z, m.x)`, no offset). The convention is **the mill's Work origin (G54 taken by hand) = world origin = the rig's Work origin**. `position` in previz's `frames.json`, `plan.camera`, and Houdini's `rig:pose` are all world mm (`frame: "film"` is accepted as an alias of world). The lift argument was removed from `cameraPoseToRigAxes(pose, cal)` / `rigAxesToCameraPose(axes, cal)`.
+- **What remains in Calibration is `pupilOffset` and `rotarySigns`** (`rigOffset` / `rotaryZero` are values that auto-follow the controller's WCO, so they were removed from the UI. The data is needed for Work↔Machine conversion). `filmOriginWorld` / `millOffset` are deleted.
+- **The block (§7) implementation was removed entirely**: `filmLift` / `blockHeight` / Append Block / the aim buttons for "Film lift" and "Mill offset" / recording of `shot.filmLift` / the lift correction in recall and replay / the `kBase` migration / the block cube in 3D / exhibit's `lift … mm` (FRAME and SEQUENCE panes, `filmLift` / `kBase` in `store.ts`) / the relay's `sequence.filmLift`. **The replay pass (`startReplay`, `SequenceMode 'replay'`, `REPLAY_STEPS`, the `Replay +<lift>mm` layer, `replayLayerId`) was also removed** (the feature was premised on the lift difference).
+- **Cut does not touch G54**: `cutSetsWorkOffset` / `cutWorkOffsetLine` / `G10 L2 P1` / the Cut panel's "Set G54" are removed. `runCut` only streams and waits for Idle. `CutRun.filmLift` remains as optional for reading old runs (not written).
+- **Shot Sequence's Mill settings removed**: `shootPosition` (Shoot X) / `cutPosition` / `millFeed`. The shooting position is **`MILL_SHOOT_POSITION` in `config.ts` = Work X 0 / Y 100 / Z 0** (user's decision 2026-10-16. The table is shifted 100 mm in mill Y to move the block away from the spindle, and the head is lowered to Z 0). `extend` remembers the preceding Work X/Y/Z in `sequence.returnPosition`, then **`G90 G0 X0 Y100` → Idle → `G90 G0 Z0`** (after cutting the head is raised, so XY moves first and Z is not lowered above the block). `retract` is the reverse order, **`G90 G0 Z<z>` → `G90 G0 X<x> Y<y>`**. If progress from before (X only) remains, only X is returned, without Y/Z.
+- **`ledOptional` removed**: the `led` step does nothing if the wall is not connected, and a failure continues with a warning (same behavior as the former default true).
+- **Step order changed to `(rig ∥ led) → cut → extend → settle → capture → park → retract`** (user's decision): the camera goes to its pose before cutting, so by the time cutting ends the shaking has settled and `settle` only needs to cover the table moving in/out. At the cleanup timing after cutting, a person can fine-tune the angle and focus by hand. **Note**: a hand-tuned pose deviates from the plan, so the `planTolerance` shoot condition stops the shutter. After tuning, update the plan with "From current" in the Plan panel, or force-shoot. **Interference between the extend path and the camera** (the table extends while the camera is already in position) needs checking on real hardware.
+- 3D view: the tool tip is at the position of the mill's **WPos** cyclically permuted, and the toolpath is drawn at the world origin (the work origin the G-code runs in = world origin). The "block shift" following table movement (`tableShiftWorld`) is abolished (the relative position of tool and block is correct in Work coordinates).
+- `migrateAddsubData` deletes the old keys (`kBase` / `filmLift` / `blockHeight` / `shootPosition` / `cutPosition` / `millFeed` / `ledOptional` / `cutSetsWorkOffset`, calibration's `filmOriginWorld` / `millOffset`, shots' `filmLift` / `kBase`). `SequenceProgress.mode` / `replayLayerId` are gone from the types (harmless if left).
+- `scripts/addsub-zstep.mjs` (steps plan Y with `--rig-dy`) and `scripts/houdini/koma_bridge.py` belong to another session, so they were not touched. Even if `koma_bridge.py` sends `frame: "film"`, it is accepted as world.
+- Verified: 32 vitest tests, `vite build`, headless Chromium + fake FluidNC (Shot Sequence settings become just Plan: Previz offset / Plan tolerance / Auto move, Rig: Feed / Settle / Until Still / Park…, Calibration: Pupil offset. No Set G54 in the Cut tab). **Real hardware (the `G0` of extend / retract, the new step order) is unverified.**
 
-- **project.json のリグ座標は Work 座標**: `plan[layer][frame].rig`、`shot.rig`（live / backup / `_trash`）、`parkPose`。`project.addsub.rigStorage: 'work'` がその印。inbox の `setPlan` の `rig`、`scripts/addsub-zstep.mjs` が読む・書く plan も Work 座標。（2026-10-25: plan は **Calibrated** = Work から歪み補正を除いた系になった。補正を記録するまでは同じ値。`shot.rig` / `parkPose` は Work のまま。下の「Box Rig の 4 点歪み補正」）
-- **機械座標のままのもの**: `rigLimits`（物理的な可動域なので Work 原点と一緒には動かない）、`calibration.rigOffset` / `rotaryZero`（= Work 原点の機械座標）、コントローラの status、koma が送る移動（`G53`）。Houdini の `rig:pose` の `axes` と `frame: "rig"` も機械座標のまま（未変更）。
-- 換算は `src/addsub/stores/rigWork.ts`（`toWork` / `toMachine` / `axisToWork` / `axisToMachine`、小数 3 桁に丸める）: 機械 = Work + オフセット。動かす直前（Go to Plan、シーケンス、recall、park、撮影後の自動移動）と、可動域・shoot condition の判定、3D ビューで機械座標に直す。撮影時の記録と「現在値から Plan」は Work に直して保存する。
-- **Work 原点 = world 原点**: コントローラの WCO（`machine.wco`、`?` の `WCO:` で最初に届くまで null）が、X/Y/Z は `calibration.rigOffset`、A/B/C は `calibration.rotaryZero` になる。リグが繋がっている間（識別済み、プロジェクトを開き終わってから）、コントローラの値が変わるたびにプロジェクトへ写す。koma からコントローラへ書き戻すことはない。未接続の間は最後に見た値で換算する。
-  - 3D ビューの原点、Orbit の縦軸（world X=0, Z=0）、previz のカメラ姿勢からの IK、`set.json` の `frame: "rig"` の LED 配置が、すべて「ワークの底面中心」基準になる。
-  - kinematics: 雲台の角度 = (機械角 − `rotaryZero`) × `rotarySigns`。A/B/C の Work 0 = カメラがまっすぐ（tilt / pan / roll = 0）。
-- **Work のゼロを取り直すと、保存済みの Plan・ショットの位置は物理的にワークと一緒に動く**（数字はそのまま、機械座標での行き先が変わる）。行き先が可動域を出れば、動かす前の limits check で止まる。コントローラの G54 がリセットされて 0 になると Work = Machine になり、Plan の行き先が丸ごとずれる（可動域内に収まる値なら止まらない）ので、**ゼロが消えたら取り直してから動かす**。
-- **古いファイルの変換**（`migrateAddsubData`、`rigStorage` の無い project.json）: 開いたときに Work = 機械 − ファイルの `rigOffset` / `rotaryZero` で全部を直し、`rigRebase` を立てる。そのオフセットがコントローラの実際の値と違っていた場合（一度も写していない既定値 [0, −1300, 0] のままなど）に備えて、次にコントローラが WCO を報告したとき、**機械座標での位置が変わらないように**保存値をずらし直す（`shiftStoredRigAxes`、undo 履歴は消す）。それまでの間、パネルの数字は仮のオフセットでの値。新しく作ったプロジェクトはずらし直さない。変換の前に、元の `project.json` を `project.machine-coords.json` としてプロジェクトフォルダに 1 度だけ残す（`stores/project.ts` `keepCopy`）。
-  - 古いビルドの koma で変換後のファイルを開くと、Work の値を機械座標として読む。撮影機は必ず新しいビルドで開く。`addsub-zstep.mjs` は `rigStorage` の無いファイルに plan を書こうとすると止まる（先に koma で開く）。
-- Plan パネルの罠（Tweeq の `InputNumber`）: (1) 表示値を step に量子化して emit し返すので、補間コマを選んだだけでキーになっていた → 表示値と 0.0005 未満の差の emit は編集と見なさない。(2) **新しい値を、更新前の min / max でクランプして emit し返す**（sync の watcher が props の更新順に走る）。オフセットが変わると値と範囲が同時に変わるので、選択中のコマの Plan が古い範囲の端に書き換えられた → Plan パネルは `clampMin` / `clampMax` を切り、実際の編集のときだけ `setAxis` でクランプする。
-- 確認（ヘッドレス Chromium、偽の FluidNC、WCO = X −100 / Y −500）: 機械座標の古いファイルを開く → Work に変換（−123.456 → −23.456）、「現在値から Plan」が Work で入る、Plan (20, −60, 300) の Go → `G53 G1 X-80 Y-560 Z300`、shoot condition の文言、仮のオフセット [0, −1300, 0] からのずらし直し（Plan パネルを開いたままでも値が壊れない）、WCO を Y −480 に変えても保存値はそのまま、可動域外の入力は端にクランプ。vitest に変換・ずらし直し・`rotaryZero`。**実機、撮影時の `shot.rig` の記録、recall、再演、park は未確認。**
+### Rotation about the pupil and making the pupil offset a vec3 (2026-10-16)
+The head's center of rotation and the entrance pupil (apex of the frustum) are offset along the optical axis, so rotating A/B raw swings the picture with parallax. **Pupil-based rotation is layered on top as "an input mode that computes raw axes"; the values sent to the machine and the values saved remain raw axes (Work coordinates)** (agreed with the user: for shots already taken the raw axes are the truth, and the same physical pose can be reproduced even if d is recalibrated. The meaning of the plan's intent, display, and interpolation is the pupil).
 
-### 設定の削減: film 座標・ブロック・ミルのオフセットを廃止（2026-10-16）
-ユーザー指定で「余計な設定項目」を消した。**koma は G-code にオフセットを掛けず、ただ送出するだけ**、座標は world（= Box Rig の Work 座標）1 本にする。
+- **`calibration.pupilOffset` is a vec3** (camera coordinates mm, X right / Y up / Z back. The lens faces −Z, so a pupil 80 mm in front is `[0, 0, −80]`). The scalar d of old files is converted to `[0, 0, −d]` by `migrateAddsubData`. The lateral components are there for the case where the pupil is off the roll axis (non-zero if swinging roll by 180° shows parallax). "Pupil offset" in the Shot Sequence settings (`InputVec`).
+- **`Head | Pupil` toggle on the 3D view's rotation rings** (app config `addsub.view.rotatePivot`, default Pupil, next to `Local | Global`). Head = as before, a raw step of that single axis (`jogStepAxis`). Pupil = `kinematics.ts rotateAboutPupil(axes, {pan|tilt|roll}, cal)` computes the destination that rotates without moving the pupil, and the differences in X/Y/Z/A/B/C are sent as **a single `$J=G91`** (the path is a chord). pan is about world Y (same as B. Swings horizontally even with tilt applied), tilt / roll are about the camera's own X / Z. Rotary axes take the short way from the current angle (`wrap180`). If X/Y/Z leaves `rigLimits`, it is not sent and a notice is shown (`jogToMachineTarget`, same as Orbit). The rings are drawn at the pivot (the center of rotation for Head, the pupil for Pupil) (previously they were drawn at the pupil while rotating the head). Steps in Pupil mode are the semantic pan/tilt/roll angles and go through `rotarySigns`. Head mode uses raw signs, so on an axis where `rotarySigns` is −1 the arrow direction is reversed (needs checking on real hardware).
+- **Plan interpolation is in pupil space** (`interpolatePlan(a, b, t, cal)`, `effectivePlanFor` passes `project.addsub.calibration`): when both keys have all 6 axes, angles are per-axis lerp as before, and **position lerps the pupils (FK) of both keys, then goes back to the center of rotation with the interpolated angles**. With a pupil offset of 0, the values are the same as before. If either is missing an axis, the former per-axis lerp. Explicit keys are unchanged.
+- **Read-only pupil display**: the "Pupil" row in the Plan panel (FK from the 6 axes shown, world mm), and `Pupil x, y, z mm` at the end of the shot tooltip. `kinematics.ts workAxesToCameraPose(axes, cal)` = Work-coordinate axes → world pose (Work origin = world origin, and Work 0 of rotation = straight ahead, so only signs and the pupil offset).
+- The pan of `orbitAboutPupil` was changed from intrinsic (camera Y) to world Y (it had no callers until then). `orbitRigAxes` (about the vertical axis) and `aimRigAxes` (the pupil is on the optical axis, so aiming from the center of rotation is enough) are correct even with d≠0, so unchanged. `linearRigPlan` (New Rig Move Test) stays in axis space.
+- Verified with vitest (pupil does not move / pan leaves tilt and roll unchanged / X/Y/Z do not move with offset 0 / short way / chord of the interpolation / old-file conversion). **UI and real hardware are unverified** (headless Pupil click → 6-axis `$J=`, the direction of `rotarySigns`).
+- **Calibration (not implemented)**: zero-parallax method. Place 2 points, near and far, on the optical axis, pan ±θ in Pupil mode and measure the parallax Δpx. Δpx is linear in the difference between the assumed d and the true d, so measure with 2 assumed values of d and linearly interpolate the d where Δpx = 0 (fx and distances are not needed). Use tilt to confirm on-axis, roll 180° for the lateral components. A macro lens is internal-focus, so the pupil position moves with focus distance: with MF fixed (§12.3 step 0) it is 1 value; if `plan.cameraConfigs.focusDistance` is changed per frame, make d a table over focusDistance.
+### Box Rig 4-point distortion correction and the Calibrated coordinate system (2026-10-25)
+The rig's Work coordinates (the pose the controller reports) and where the camera really is differ slightly from place to place (gantry sag, twist of the hanging axis). Since "it's off even when moved exactly per the plan", **align 4 points by eye, record them, and fit a continuous correction from them**. Pure functions are in `src/addsub/rigDistortion.ts` (vitest `rigDistortion.test.ts`), application in `stores/rigWork.ts`, UI in `components/RigDistortionPanel.vue` (Box Rig tab, below MachinePanel).
 
-- **film 座標を廃止、film ≡ world**。`coords.ts` は `worldToRig` / `rigToWorld` と、ミルの Work 座標 ↔ world の巡回置換（`millToWorld(m) = (m.y, m.z, m.x)`、オフセット無し）だけ。**ミルの Work 原点（手で取った G54）= world 原点 = リグの Work 原点**という約束。previz の `frames.json` の `position`、`plan.camera`、Houdini の `rig:pose` はすべて world mm（`frame: "film"` は world の別名として受ける）。`cameraPoseToRigAxes(pose, cal)` / `rigAxesToCameraPose(axes, cal)` から lift 引数が消えた。
-- **Calibration に残るのは `pupilOffset` と `rotarySigns`**（`rigOffset` / `rotaryZero` はコントローラの WCO から自動追従する値なので UI から外した。データは Work↔Machine 換算に必要）。`filmOriginWorld` / `millOffset` は削除。
-- **ブロック（§7）の実装を全部削除**: `filmLift` / `blockHeight` / Append Block / 「Film lift」「Mill offset」の照準ボタン / `shot.filmLift` の記録 / recall・再演の lift 補正 / `kBase` 移行 / 3D のブロックの立方体 / exhibit の `lift … mm`（FRAME・SEQUENCE 区画、`store.ts` の `filmLift` / `kBase`）/ relay の `sequence.filmLift`。**再演パス（`startReplay`、`SequenceMode 'replay'`、`REPLAY_STEPS`、`Replay +<lift>mm` レイヤー、`replayLayerId`）も削除**（lift 差分が前提の機能だったため）。
-- **Cut は G54 を触らない**: `cutSetsWorkOffset` / `cutWorkOffsetLine` / `G10 L2 P1` / Cut パネルの「Set G54」を削除。`runCut` は stream して Idle を待つだけ。`CutRun.filmLift` は旧 run の読み取り用に optional で残る（書かない）。
-- **Shot Sequence の Mill 設定を削除**: `shootPosition`（Shoot X）/ `cutPosition` / `millFeed`。撮影位置は **`config.ts` の `MILL_SHOOT_POSITION` = Work X 0 / Y 100 / Z 0**（ユーザー指定 2026-10-16。テーブルを mill Y に 100 mm ずらしてブロックを主軸から外し、ヘッドは Z 0 まで下ろす）。`extend` は直前の Work X/Y/Z を `sequence.returnPosition` に覚え、**`G90 G0 X0 Y100` → Idle → `G90 G0 Z0`**（切削後はヘッドが上がっているので XY を先に動かし、ブロックの上で Z を下ろさない）。`retract` は逆順で **`G90 G0 Z<z>` → `G90 G0 X<x> Y<y>`**。以前（X だけ）の進行が残っていれば Y/Z 無しで X だけ戻す。
-- **`ledOptional` を削除**: `led` ステップは壁が未接続なら何もしない、失敗は warning で続行（以前の既定 true と同じ挙動）。
-- **ステップ順を `(rig ∥ led) → cut → extend → settle → capture → park → retract` に**（ユーザー指定）: カメラは切削の前に所定の姿勢へ行くので、切削が終わる頃には揺れは収まっていて `settle` はテーブルの出し入れぶんだけで済む。切削後の掃除のタイミングで、人がアングルやフォーカスを手で詰められる。**注意**: 手で詰めた姿勢は plan から外れるので、`planTolerance` の shoot condition がシャッターを止める。詰めたあと Plan パネルの「From current」で plan を更新するか、force-shoot。**extend の経路とカメラの干渉**（カメラが先に所定位置にいる状態でテーブルが突き出る）は実機で要確認。
-- 3D ビュー: 工具先端はミルの **WPos** を巡回置換した位置、ツールパスは world 原点に描く（G-code が走る作業原点 = world 原点）。テーブルの移動に合わせた「ブロックのシフト」（`tableShiftWorld`）は廃止（工具とブロックの相対位置は Work 座標で正しい）。
-- `migrateAddsubData` が旧キー（`kBase` / `filmLift` / `blockHeight` / `shootPosition` / `cutPosition` / `millFeed` / `ledOptional` / `cutSetsWorkOffset`、calibration の `filmOriginWorld` / `millOffset`、ショットの `filmLift` / `kBase`）を消す。`SequenceProgress.mode` / `replayLayerId` は型から消えた（残っていても無害）。
-- `scripts/addsub-zstep.mjs`（`--rig-dy` で plan の Y を刻む）と `scripts/houdini/koma_bridge.py` は別セッションの持ち分なので触っていない。`koma_bridge.py` が `frame: "film"` を送っても world として受ける。
-- 確認: vitest 32 本、`vite build`、ヘッドレス Chromium + 偽の FluidNC（Shot Sequence の設定が Plan: Previz offset / Plan tolerance / Auto move、Rig: Feed / Settle / Until Still / Park…、Calibration: Pupil offset だけになる。Cut タブに Set G54 が無い）。**実機（extend / retract の `G0`、新しいステップ順）は未確認。**
+- **Three coordinate systems** (`stores/rigWork.ts`): **Machine** (MPos) / **Work** (MPos − WCO, the pose the controller reports. `shot.rig` and `parkPose` are this = "a record of what was sent") / **Calibrated** (Work with the distortion removed, where the camera really is. **plan, previz, Houdini's `rig:pose`, the 3D view, the LED layout, the Plan panel and the autofocus distance are all here**). While there is no correction, Calibrated ≡ Work, so the meaning of existing plans does not change.
+- **One outlet for sending**: moves that koma computes (Go to Plan, the sequence's rig step, the automatic move after a shot, IK for previz / plan.camera, Houdini follow, Aim at Work Point, the gizmo's Pupil rotation / Orbit) apply the correction just before sending, in the order `rigWork.fromCalibrated(axes)` → machine coordinates (`sequence.planRigTarget` / `poseTarget`, `rigWork.onTruePose`). The controller's position is read back with `rigWork.toCalibrated`. The shoot condition (planTolerance) compares in machine coordinates, and its wording is in Calibrated. **Shot recall and park stay in raw Work** (for what has been shot, "the axes sent" are the truth. Same policy as the pupil offset). "Set Plan from Current" applies the inverse and writes Calibrated into the plan.
+- **Model**: a sample = a pair of the nominal pose (ideal, Calibrated 6 axes) and the actual pose (Work 6 axes). The error is **a translation of the head's rotation center (world mm) and a rotation of the head's mounting frame (rotation vector in the world frame, °)**, both **affine functions of the head position** (4 unknowns per component). 4 points (near +Z / straight above +Y / right +X / left −X are not coplanar) determine it uniquely, 1–3 points give the minimum norm (1 point = a constant offset), 5 or more give least squares. The rotation is a world-frame rotation rather than per-axis Δa/Δb/Δc because a twist of the column is the same twist regardless of the pan direction (it looks like roll at the near point with pan 0, and like tilt at the right with pan 90. There is a test). The inverse (Work → Calibrated) is an exact 3×3 solve because the translation is affine. Rotary axes return the value closest to the current number of turns (370° stays 370°).
+- **Pan terms and "direction × radius" points (2026-10-25 evening)**: on real hardware, "turning B shifts the center" and "aligned at radius 400, it's off when moving closer". The error from the pan axis not passing through the assumed rotation center (eccentricity, tilt) is **a function of pan** and does not fit in the positional affine. With points at one radius only, both pan and position are functions of the direction and cannot be told apart, so the affine swallows the pan-derived error as a positional gradient and misses as soon as the radius changes (test "one radius cannot separate…"). Now **cos(pan) / sin(pan) terms** are added to each component of the error, making 6 unknowns, and those terms are used **only when they can be separated from the samples (6 or more points, and cos / sin not expressible by the positional affine = effectively 2 or more radii)** (`canSeparatePan`, "affine + pan" in the heading). The points are `radii` (e.g. `400, 250`) × `directions` (chosen from 12 directions F / T / R / L / B / FR / FL / BR / BL / F↑ / R↑ / L↑, default is the previous 4), and the sample key is `<direction>@<radius>` (old `radius` + keys like `front` are converted to `front@400` by `migrateAddsubData`). The inverse is 4 fixed-point iterations because pan depends on the corrected value. **Recommended: 2 radii × 4 directions = 8 points** (on synthetic data with 3 mm eccentricity and 0.3° axis tilt, 8 points predict the error at another radius and another pan within 5 µm. The one-radius affine misses by 0.5 mm or more). There is no tilt-dependent (gravity sag) term yet.
+- **Points from the same viewpoint with only the head angles changed (2026-10-25 night, user's decision "I want to look at Top also at B 90 / −90, and the other points also at C 0 / 90 / −45")**: `topPans` (pans to rotate the straight-down point through, default `[0]`) and `rolls` (rolls for the other points, default `[0]`). Point ids look like `top@400/b90`, `front@400/c-45`. Samples of the straight-down point rotated by pan have the same position and differ only in pan, so **the pan terms can be separated even with one radius** (test "the top point at pans 0 / ±90 separates…"). For samples with varied roll, **roll terms** (`(cos roll − 1)`, `sin roll`, and each × cos pan / sin pan, 6 columns: if the roll axis does not pass through the pupil, the camera swings by Ry(pan)·(Rz(roll) − I)·e) are added to each component of the error, again only when separable (there are points with varied roll, and at least as many points as 12 unknowns). The heading reads "affine + pan + roll". On 22 points of synthetic data (eccentricity + axis tilt + roll axis offset from the pupil), it predicts the error at absent roll / pan / radius within 5 µm. **Two cautions**: (1) since R = Ry(pan)·Rz(roll)·Rx(tilt), rotating roll in a direction with tilt ≠ 0 also moves the optical axis. The nominal pose re-solves pan / tilt with roll as given (`nominalAxes`, same formula as `aimRigAxes`). Combinations with |sin tilt| > |cos roll| (e.g. roll 90° from 45° above) cannot face the reference point, so `distortionPoints` drops them from the list (`rollReaches`). F / R / L (tilt 0) work at any roll. (2) **The gimbal-lock branch of `rotationToAngles` (roll = ±90°) had a sign error and flipped tilt by ~180° at +90°** (exposed by the synthetic data. It must also have affected Go on a plan near roll 90°). Fixed, and at lock it now keeps the pan passed by the caller (the current pan) (`like` of `axesFromHeadPose`). Test in `addsub.test.ts`.
+- **Procedure** (panel): reference point (default `[0, 120, 0]`, work mm) and radii (`Radii`, comma-separated), pans for the straight-down point (`Top pans`), rolls for the other points (`Rolls`), directions (toggles). Each point's **Go** = send the nominal pose (pupil at the radius from the reference point, facing the reference point, roll 0. Pupil offset included) **in uncorrected Work** (`G53 G1`). Watching the reticle in Preview (center cross + the expected square of the marker face. The square appears only when the lens table has a focal length. Turned on automatically by Go), move with the gizmo's Local translation / Pupil rotation etc. until the picture matches, then **Record** = save current Work − nominal (`project.addsub.rigDistortion.samples[id]`). Changing the reference point, radius or pupil offset turns recorded points into "nominal changed since" (orange), so re-record them. Records for directions / radii removed from the list appear under "Unused" and keep being used in the fit until deleted. The **Correct** switch turns the correction off (points remain). Right of the heading: "4 points · affine · misfit"; on the Correct row: "Δ here" (the correction amount at the current position).
+- **Frame in MachinePanel (generic, can go back to main)**: `MachinePanel` has a `frames` prop (`MachineFrame {id, label, hint, fromMachine, toMachine}`, `stores/machine.ts`). Box Rig has a `MPos | WPos | Cal` radio (app config `machine.rig.frame`, default WPos). The position fields, go, ± jog and hand-typed G-code are interpreted in the selected frame. ± and go in Cal are **6-axis absolute jogs** (`$J=G90 G53 …`. The correction crosses axes, so other axes move slightly too = what "move only X in Calibrated" means). Hand-typed absolute moves (`G0` / `G1` / `$J=`, and lines with only axis words like `Z0` = modal moves) have their axis words converted by `rewriteMoveLine` (`utils/fluidnc/gcode.ts`, vitest) and get `G53` added, and in Cal the omitted axes are filled with the current Cal values and **6 axes** are sent (same as ±. Until 2026-10-25 only the typed axes were sent, so other axes stayed at their machine coordinates and the Cal reading was off by a hair. Lines with only axis words were not converted and passed through as Work). WPos is sent as typed; G91 / G53 lines and lines containing other G / M words (G10 / G28 / G92 / M3…) are not touched. zero / set (G10 L20) is the definition of Work itself, so it is Work regardless of the frame. The Box Rig numbers in the 3D view are Calibrated (marked `cal` while correcting).
+- **MCP**: `rig.calibrated` and `rig.distortion` (enabled / points / correctionHere) of `get_machines`. The `rig` of `set_plan` is Calibrated.
+- Verification (headless Chromium + fake FluidNC, 2026-10-25): Go for 4 points (`G53 G1 X0 Y-880 Z400 A0 B0 C0` etc.) → add a fake error and Record → the affine fits exactly (misfit 1e-9) → the Calibrated reading returns to nominal → Go to Plan to plan (100, 300, 300, −10, 20, 0) sends the corrected axes (100.7, 299.3, 299.85, −9.901, 19.73, 0.123), Calibrated at the arrived position matches the plan, no shoot alert (turning Correct off produces the alert). With the Frame radio at Cal X is 100 / at WPos 100.7, + in Cal gives a 6-axis `$J=G90 G53`, `G0 X50 Y300` typed in Cal becomes `G53 G0 X50.6 Y-700.7`, in WPos as typed. 133 vitest tests. **Real hardware and real marker unverified**: the marker shape (the reticle assumes "a square, seen head-on, on the plane through the reference point". If the cube's center is put at the reference point, the near face is at radius − side/2 so it looks slightly larger), whether the 4-point affine suffices (if not, the structure allows adding points and swapping in an RBF), the feel of aligning in Pupil mode.
 
-### 瞳まわりの回転と瞳オフセットの vec3 化（2026-10-16）
-雲台の回転中心と入射瞳（frustum の頂点）は光軸方向にずれているので、A/B を生で回すと絵が視差つきで振れる。**瞳基準の回転は「生軸を計算する入力モード」として上に乗せ、機械に送る値と保存する値は生軸（Work 座標）のまま**にした（ユーザーと合意: 撮影済みショットは生軸が真、d を校正し直しても物理的に同じ姿勢を再現できる。plan の意図・表示・補間の意味は瞳）。
+### Aiming the camera at a point on the work (2026-10-02)
+Command **`Aim Camera at Work Point…`** (`aim_rig_at`, command palette). Enter a point in Work coordinates (mm, default (0, 0, 0) = center of the work's bottom face), and it puts that point on the optical axis **by rotating only tilt (A) and pan (B) from the current rig position**. X/Y/Z and **roll (C) are not moved**.
 
-- **`calibration.pupilOffset` は vec3**（カメラ座標 mm、X 右 / Y 上 / Z 後ろ。レンズは −Z を向くので 80 mm 前の瞳は `[0, 0, −80]`）。旧ファイルのスカラー d は `migrateAddsubData` が `[0, 0, −d]` に変換。横成分は瞳がロール軸から外れている場合の受け皿（roll を 180° 振って視差が出れば非ゼロ）。Shot Sequence 設定の「Pupil offset」（`InputVec`）。
-- **3D ビューの回転リングに `Head | Pupil` トグル**（app config `addsub.view.rotatePivot`、既定 Pupil、`Local | Global` の隣）。Head = 従来どおりその軸 1 本の生ステップ（`jogStepAxis`）。Pupil = `kinematics.ts rotateAboutPupil(axes, {pan|tilt|roll}, cal)` で瞳を動かさずに回す行き先を出し、X/Y/Z/A/B/C の差分を **1 本の `$J=G91`** で送る（経路は弦）。pan は world Y まわり（B と同じ。tilt が入っていても水平に振れる）、tilt / roll はカメラ自身の X / Z。回転軸は現在角から近回り（`wrap180`）。X/Y/Z が `rigLimits` を出るなら送らず notice（Orbit と同じ `jogToMachineTarget`）。リングは pivot（Head なら回転中心、Pupil なら瞳）に描く（以前は瞳に描いて頭を回していた）。Pupil モードのステップは pan/tilt/roll の意味角で `rotarySigns` を通る。Head モードは生の符号なので、`rotarySigns` が −1 の軸では矢印の向きが逆になる（実機で要確認）。
-- **Plan の補間は瞳空間**（`interpolatePlan(a, b, t, cal)`、`effectivePlanFor` が `project.addsub.calibration` を渡す）: 両キーが 6 軸そろっているとき、角度は従来どおり軸ごとの lerp、**位置は両キーの瞳（FK）を lerp して、補間した角度で回転中心に戻す**。瞳オフセットが 0 なら従来と同じ値。片方でも軸が欠けていれば従来の軸ごと lerp。explicit なキーは不変。
-- **読み取り専用の瞳表示**: Plan パネルの「Pupil」行（表示中の 6 軸から FK、world mm）、ショットのツールチップ末尾の `Pupil x, y, z mm`。`kinematics.ts workAxesToCameraPose(axes, cal)` = Work 座標の軸 → world の姿勢（Work 原点 = world 原点、回転の Work 0 = 正面なので符号と瞳オフセットだけ）。
-- `orbitAboutPupil` の pan を intrinsic（camera Y）から world Y に変更（それまで呼び出し元が無かった）。`orbitRigAxes`（縦軸まわり）と `aimRigAxes`（瞳は光軸上なので回転中心から向ければよい）は d≠0 でも正しいので変更なし。`linearRigPlan`（New Rig Move Test）は軸空間のまま。
-- 確認は vitest（瞳が動かない / pan で tilt・roll 不変 / オフセット 0 なら X/Y/Z 不動 / 近回り / 補間の弦 / 旧ファイルの変換）。**UI と実機は未確認**（ヘッドレスでの Pupil クリック → 6 軸 `$J=`、`rotarySigns` の向き）。
-- **校正（未実装）**: 視差ゼロ法。光軸上の近・遠 2 点を置き、Pupil モードで pan ±θ して視差 Δpx を測る。Δpx は仮定 d と真の d の差に線形なので、d を 2 つ仮定して測り Δpx = 0 になる d を線形補間（fx や距離は不要）。tilt で光軸上の確認、roll 180° で横成分。マクロレンズは内焦なので瞳位置がフォーカス距離で動く: MF 固定（§12.3 手順 0）なら 1 値、`plan.cameraConfigs.focusDistance` をコマごとに変える運用なら d を focusDistance の表にする。
+- The computation is `kinematics.ts aimRigAxes(axes, target, cal)`. The optical axis is R·(0,0,−1), R = Ry(pan)·Rz(roll)·Rx(tilt), so tilt comes from the height component = cos(roll)·sin(tilt), and pan from rotating the rest about Y. The entrance pupil is on the optical axis, so aiming from the rotation center at the point also aims the lens.
+- Pan turns toward the nearer side from the current angle (±360° winding is kept). For points straight above / below, pan is not changed. If the point is the rotation center itself, or a direction unreachable at the current roll (large roll, and the point steeply above/below), it does not move, with "can't be aimed".
+- What is sent: `sequence.aimRigAt(target)` → `rig.moveTo({a, b})` (`G53 G1 A.. B.. F<rigFeed>`, waits until Idle). Refused while a sequence is running or when not connected. The last entered point stays in `project.addsub.aimTarget`.
+- Verification: vitest (optical axis matches the direction to the point for 3 rolls × 3 points, nearer-side pan, straight below / center), with a fake FluidNC from Work (−23.456, −50.5, 320) to the origin → `G53 G1 A8.9444 B-4.1923`. **Unverified on real hardware** (if `rotarySigns` and the direction of Work 0 of A/B/C do not match, it faces another direction).
 
-### Box Rig の 4 点歪み補正と Calibrated 座標系（2026-10-25）
-リグの Work 座標（コントローラが言う姿勢）と、カメラが本当にいる場所は、場所によって少しずつ違う（ガントリーのたわみ、吊り下げ軸のねじれ）。「plan のとおりに動かしてもずれる」ので、**4 点を目で合わせて記録し、そこから連続な補正を当てはめる**。純関数は `src/addsub/rigDistortion.ts`（vitest `rigDistortion.test.ts`）、適用は `stores/rigWork.ts`、UI は `components/RigDistortionPanel.vue`（Box Rig タブ、MachinePanel の下）。
+### Per-machine MachinePanel layout (2026-09-28)
+(Unified into "axis cells" above on 2026-10-02. The following is the record from that time.)
+`MachineDefinition.panel` (`layout: 'rows' | 'grid'`, `gridColumns`, `showFeed`, `showGoToZero`). Box Rig is `grid` (Work coordinates only, 3 columns × 2 rows of X Y Z / A B C, each cell with value, −/+, zero/set), without the Feed input and "Go to 0". The mill has the previous row layout (machine / work). The per-axis "Go to # = 0" buttons were removed from both ("Go to 0" on the Work row is mill only).
 
-- **3 つの座標系**（`stores/rigWork.ts`）: **Machine**（MPos）/ **Work**（MPos − WCO、コントローラが言う姿勢。`shot.rig` と `parkPose` はこれ = 「送ったとおりの記録」）/ **Calibrated**（Work から歪みを除いた、カメラが本当にいる場所。**plan・previz・Houdini の `rig:pose`・3D ビュー・LED 配置・Plan パネル・オートフォーカスの距離はすべてここ**）。補正が無いあいだ Calibrated ≡ Work なので、既存の plan の意味は変わらない。
-- **送出口は 1 か所**: koma が計算する移動（Go to Plan、シーケンスの rig ステップ、撮影後の自動移動、previz / plan.camera の IK、Houdini 追従、Aim at Work Point、ギズモの Pupil 回転 / Orbit）は `rigWork.fromCalibrated(軸)` → 機械座標、の順で送る直前に補正を掛ける（`sequence.planRigTarget` / `poseTarget`、`rigWork.onTruePose`）。コントローラの位置は `rigWork.toCalibrated` で読み戻す。shoot condition（planTolerance）は機械座標で比べ、文言は Calibrated。**ショットの recall と park は生の Work のまま**（撮影済みは「送った軸」が真。瞳オフセットと同じ方針）。「Set Plan from Current」は逆変換して Calibrated で plan に書く。
-- **モデル**: サンプル = 名目姿勢（理想、Calibrated 6 軸）と実際の姿勢（Work 6 軸）の組。誤差は **頭の回転中心の平行移動（world mm）と、雲台の取り付け枠の回転（world 系の回転ベクトル、°）** で、どちらも **頭の位置の affine 関数**（成分ごとに 4 未知数）。4 点（手前 +Z / 真上 +Y / 右 +X / 左 −X は同一平面上に無い）で一意、1〜3 点は最小ノルム（1 点 = 一定オフセット）、5 点以上は最小二乗。回転を軸ごとの Δa/Δb/Δc でなく world 系の回転にしたのは、柱のねじれは pan の向きによらず同じねじれだから（pan 0 の手前では roll、pan 90 の右では tilt に見える。テストあり）。逆変換（Work → Calibrated）は平行移動が affine なので 3×3 の厳密解。回転軸は現在の巻き数に近い値を返す（370° は 370° のまま）。
-- **pan の項と「方向 × 半径」の点（2026-10-25 夕方）**: 実機で「B を回すと中心がずれる」「半径 400 で合わせても手前に寄るとずれる」。パン軸が想定の回転中心を通っていない（偏心・傾き）誤差は **pan の関数**で、位置の affine には乗らない。1 半径の点だけだと pan も位置も方向の関数なので区別がつかず、affine が pan 由来の誤差を位置の勾配として飲み込み、半径を変えた瞬間に外れる（テスト「one radius cannot separate…」）。今は誤差の各成分に **cos(pan) / sin(pan) の項**を足して 6 未知数にし、**サンプルから分離できるとき（6 点以上で、cos / sin が位置の affine で表せない = 実質 2 半径以上）だけ**その項を使う（`canSeparatePan`、見出しに「affine + pan」）。点は `radii`（例 `400, 250`）× `directions`（F / T / R / L / B / FR / FL / BR / BL / F↑ / R↑ / L↑ の 12 方向から選ぶ、既定は従来の 4 つ）で、サンプルのキーは `<direction>@<radius>`（旧 `radius` + `front` などのキーは `migrateAddsubData` が `front@400` に直す）。逆変換は pan が補正後の値に依存するので 4 回の不動点反復。**推奨は 2 半径 × 4 方向 = 8 点**（偏心 3 mm・軸の傾き 0.3° の合成データで 8 点から別の半径・別の pan の誤差を 5 µm 以内に予測。1 半径の affine だと 0.5 mm 以上外す）。tilt 依存（重力たわみ）の項はまだ無い。
-- **同じ視点で頭の角度だけ変えた点（2026-10-25 夜、ユーザー指定「Top は B 90 / −90 でも、他の点は C 0 / 90 / −45 でも見たい」）**: `topPans`（真下の点を回す pan、既定 `[0]`）と `rolls`（それ以外の点の roll、既定 `[0]`）。点の id は `top@400/b90`、`front@400/c-45` のように付く。真下の点を pan で回したサンプルは、位置が同じで pan だけ違うので **1 半径でも pan の項を分離できる**（テスト「the top point at pans 0 / ±90 separates…」）。roll を振ったサンプルのために、誤差の各成分に **roll の項**（`(cos roll − 1)`, `sin roll` と、それぞれ × cos pan / sin pan の 6 列: ロール軸が瞳を通っていないと Ry(pan)·(Rz(roll) − I)·e だけカメラが振れる）を、やはり分離できるとき（roll を振った点があり、12 未知数以上の点数）だけ使う。見出しは「affine + pan + roll」。合成データ（偏心 + 軸の傾き + ロール軸の瞳からのずれ）22 点で、無い roll / pan / 半径の誤差を 5 µm 以内に予測。**注意 2 つ**: (1) R = Ry(pan)·Rz(roll)·Rx(tilt) なので tilt ≠ 0 の方向で roll を回すと光軸も動く。名目姿勢は roll を所与として pan / tilt を解き直す（`nominalAxes`、`aimRigAxes` と同じ式）。|sin tilt| > |cos roll| の組（45° 上から roll 90° など）は基準点を向けないので `distortionPoints` が一覧から外す（`rollReaches`）。F / R / L（tilt 0）はどの roll でも可。(2) **`rotationToAngles` のジンバルロック分岐（roll = ±90°）に符号の誤りがあり、+90° で tilt を ~180° 裏返していた**（合成データで露見。plan を roll 90° 付近で Go するときにも効いていたはず）。直し、ロック時は呼び出し側が渡した pan（いまの pan）を保つようにした（`axesFromHeadPose` の `like`）。`addsub.test.ts` にテスト。
-- **手順**（パネル）: 基準点（既定 `[0, 120, 0]`、work mm）と半径（`Radii`、カンマ区切り）、真下の点の pan（`Top pans`）、他の点の roll（`Rolls`）、方向（トグル）。各点の **Go** = 名目姿勢（瞳が基準点から半径だけ離れ、基準点を向く、roll 0。瞳オフセット込み）を**補正なしの Work で**送る（`G53 G1`）。Preview のレチクル（中心十字 + マーカー面の期待される正方形。レンズ表の焦点距離があるときだけ正方形が出る。Go で自動オン）を見ながら、ギズモの Local 移動 / Pupil 回転などで絵が合うまで動かし、**Record** = いまの Work − 名目 を保存（`project.addsub.rigDistortion.samples[id]`）。基準点・半径・瞳オフセットを変えると記録済みの点は「nominal changed since」（橙）になるので撮り直す。一覧から外した方向 / 半径の記録は「Unused」に出て、消すまで当てはめには使われ続ける。**Correct** スイッチで補正をオフにできる（点は残る）。見出し右に「4 points · affine · misfit」、Correct の行に「Δ here」（いまの位置での補正量）。
-- **MachinePanel の Frame（汎用、main に戻せる）**: `MachinePanel` に `frames` prop（`MachineFrame {id, label, hint, fromMachine, toMachine}`、`stores/machine.ts`）。Box Rig は `MPos | WPos | Cal` のラジオ（app config `machine.rig.frame`、既定 WPos）。選んだ系で位置の欄・go・± ジョグ・手打ちの G-code を解釈する。Cal の ± と go は **6 軸の絶対ジョグ**（`$J=G90 G53 …`。補正が軸をまたぐので、他の軸も微妙に動く = 「Calibrated で X だけ動かす」の意味）。手打ちの絶対移動（`G0` / `G1` / `$J=`、および `Z0` のような軸ワードだけの行 = modal の移動）は `rewriteMoveLine`（`utils/fluidnc/gcode.ts`、vitest）で軸ワードを変換して `G53` を付け、Cal では省いた軸をいまの Cal の値で埋めて **6 軸**送る（± と同じ。2026-10-25 までは打った軸だけ送っていたので、他の軸が機械座標のまま残り Cal の読みが髪の毛ほどずれた。軸ワードだけの行は変換されず Work として通っていた）。WPos は打ったまま、G91 / G53 の行と、他の G / M を含む行（G10 / G28 / G92 / M3…）は触らない。zero / set（G10 L20）は Work の定義そのものなので系に関係なく Work。3D ビューの Box Rig の数値は Calibrated（補正中は `cal` の印）。
-- **MCP**: `get_machines` の `rig.calibrated` と `rig.distortion`（enabled / points / correctionHere）。`set_plan` の `rig` は Calibrated。
-- 確認（ヘッドレス Chromium + 偽の FluidNC、2026-10-25）: 4 点の Go（`G53 G1 X0 Y-880 Z400 A0 B0 C0` など）→ 偽の誤差を足して Record → affine が厳密に当たる（misfit 1e-9）→ Calibrated の読みが名目に戻る → plan (100, 300, 300, −10, 20, 0) への Go to Plan が補正後の軸（100.7, 299.3, 299.85, −9.901, 19.73, 0.123）を送り、着いた位置の Calibrated が plan と一致、shoot alert 無し（Correct をオフにすると alert が出る）。Frame ラジオ Cal で X が 100 / WPos で 100.7、Cal の + で 6 軸の `$J=G90 G53`、Cal で打った `G0 X50 Y300` が `G53 G0 X50.6 Y-700.7` に、WPos では打ったまま。vitest 133 本。**実機・実マーカーは未確認**: マーカーの形（レチクルは「基準点を通る面を正面から見た正方形」を仮定。立方体の中心を基準点に置くなら近い面は半径 − 一辺/2 なので少し大きく見える）、4 点の affine で足りるか（足りなければ点を増やして RBF に差し替えられる構造）、Pupil モードでの合わせ込みの手触り。
+### Manual output of the LED Wall (2026-09-27)
+- **Faces**: one color per face (L/B/R/F, the 2 lines of each face = the ws-fanout line order L1 L2 B1 B2 R1 R2 F1 F2 split into 4 by index). Colors are saved in `project.addsub.led.faceColors` (hex) and output with `led.mode = 'faces'` (until 2026-10-16 a `faceLight` toggle, priority work light > live > faces).
+- The LED Wall was also added to the device list at the right of the title bar (`src/addsub/components/TitleBarLedConnection.vue`, next to the rig, before the relay): connection state, Connect/Disconnect, White/Off, toggles for Work light / Faces / Follow, the lighting currently shown and latency (the current-estimate display was removed on 2026-09-29. The store's `power` is gone too).
+- **Chase** (wiring check, `led.startChase({mode, stepMs, line?})` / `stopChase()`): `pixel` = run one white pixel in line order, `line` = light each whole line in turn. While running it stops the other modes, and restores the previous state on finish/stop. Mode and step are in app config. Same procedure as ws-fanout's `scripts/chase.ts` (all off → run → off).
+- A browser's **background tab has its timers throttled to ~1 Hz**, so running chase in a background tab gives 1 pixel/second (not a bug. The sequence is the same, so keep the koma tab in front while shooting). To verify without hardware, pass `MockDevice` from `dev_modules/ws-fanout/sender/test/mock-device.ts` to `WsFanout.fromTransport` and plug it into `led.device`.
+- **The White button was removed (2026-10-01)**: taken out of both the title bar menu and the LED panel (Work light is enough for all white). The menu no longer has a fixed width (17rem) and widens to fit the button row, and error text wraps at that width.
+- **Tweeq side (generic)**: labels of `InputButton` / `InputButtonToggle` are `white-space: nowrap`. They are fixed-height buttons, so wrapping overflows above and below ("Work light" in the LED menu and `#47 84% · −0:09` of the Cut button in the center of the title bar had become 2 lines. For the latter, the center column has `min-content` width, so if it can wrap it shrinks to the longest word).
 
-### カメラをワーク上の点に向ける（2026-10-02）
-コマンド **`Aim Camera at Work Point…`**（`aim_rig_at`、コマンドパレット）。Work 座標の点（mm、既定 (0, 0, 0) = ワーク底面の中心）を入れると、**いまのリグ位置から tilt（A）と pan（B）だけを回して**その点を光軸に乗せる。X/Y/Z と **roll（C）は動かさない**。
+### The LED wall buffer (2026-09-28)
+`led.wall` (per-line RGB `Uint8Array[]`, derived from `layout.lineCounts`) + `led.wallVersion` is the source of truth for "the colors that should be on the wall". All modes (frame lighting / faces / Houdini live / work light / each chase step) first write here, and if the device is connected, `pushWall()` does LINE→SHOW. **Colors appear in the 3D view (the LED point cloud of `AddsubVisualizer`) even without a device** (previously it read `device.getLine`, so it was gray when not connected, and since `fill()` emits no show event, work light was not reflected either). `showImage`/`showColors`/`showFaces` return `null` when not connected (they do not throw. The sequence checks `led.connected` beforehand). At the moment of connection, `shownKey` is reset and the whole buffer is sent. Houdini's `led:frame` also shows in the preview when not connected.
 
-- 計算は `kinematics.ts aimRigAxes(axes, target, cal)`。光軸は R·(0,0,−1)、R = Ry(pan)·Rz(roll)·Rx(tilt) なので、高さ成分 = cos(roll)·sin(tilt) から tilt、残りを Y まわりに回して pan。入射瞳は光軸上にあるので、回転中心から点へ向ければレンズも向く。
-- pan はいまの角度から近い側へ回る（±360° の巻きは保つ）。真上・真下の点では pan を変えない。点が回転中心そのもの、または今の roll では届かない向き（roll が大きく、点が上下に急なとき）は「can't be aimed」で動かさない。
-- 送るのは `sequence.aimRigAt(target)` → `rig.moveTo({a, b})`（`G53 G1 A.. B.. F<rigFeed>`、Idle まで待つ）。シーケンス実行中・未接続は拒否。最後に入れた点は `project.addsub.aimTarget` に残る。
-- 確認: vitest（roll 3 通り × 3 点で光軸と点の向きが一致、pan の近回り、真下・中心）、偽の FluidNC で Work (−23.456, −50.5, 320) から原点 → `G53 G1 A8.9444 B-4.1923`。**実機では未確認**（`rotarySigns` と A/B/C の Work 0 の向きが合っていないと、別の方向を向く）。
-
-### MachinePanel の機械別レイアウト（2026-09-28）
-（2026-10-02 に上の「軸セル」へ統一。以下は当時の記録。）
-`MachineDefinition.panel`（`layout: 'rows' | 'grid'`, `gridColumns`, `showFeed`, `showGoToZero`）。Box Rig は `grid`（Work 座標のみ、X Y Z / A B C の 3 列 2 行、各セルに値・−/+・zero/set）、Feed 入力と「Go to 0」無し。ミルは従来の行レイアウト（machine / work）。軸ごとの「Go to # = 0」ボタンは両方から削除（Work 行の「Go to 0」はミルのみ）。
-
-### LED Wall の手動出力（2026-09-27）
-- **Faces**: 面ごと（L/B/R/F、各面の 2 ライン = ws-fanout のライン順 L1 L2 B1 B2 R1 R2 F1 F2 を index で 4 等分）に 1 色。色は `project.addsub.led.faceColors`（hex）に保存、`led.mode = 'faces'` で出す（2026-10-16 まで `faceLight` トグル、優先順位 work light > live > faces）。
-- タイトルバー右のデバイス一覧に LED Wall も入れた（`src/addsub/components/TitleBarLedConnection.vue`、リグの隣・relay の前）: 接続状態、Connect/Disconnect、White/Off、Work light / Faces / Follow のトグル、いま出ている照明・latency（電流見積りの表示は 2026-09-29 に削除。ストアの `power` も無し）。
-- **Chase**（配線チェック、`led.startChase({mode, stepMs, line?})` / `stopChase()`）: `pixel` = 白 1 粒をライン順に走らせる、`line` = ライン丸ごとを順に点灯。実行中は他のモードを止め、終了/停止で元の状態に戻す。モードと step は app config。ws-fanout の `scripts/chase.ts` と同じ手順（全消灯 → 走らせ → 消灯）。
-- ブラウザの**バックグラウンドタブはタイマーが ~1 Hz に絞られる**ので、chase を裏タブで走らせると 1 粒/秒になる（バグではない。sequence も同じなので撮影中の koma タブは前面に）。ハード無しの確認は `dev_modules/ws-fanout/sender/test/mock-device.ts` の `MockDevice` を `WsFanout.fromTransport` に渡して `led.device` に差す。
-- **White ボタンは削除（2026-10-01）**: タイトルバーのメニューと LED パネルの両方から外した（全白は Work light で足りる）。メニューは幅固定（17rem）をやめてボタンの行に合わせて広がり、エラー文はその幅で折り返す。
-- **Tweeq 側（汎用）**: `InputButton` / `InputButtonToggle` のラベルは `white-space: nowrap`。高さ固定のボタンなので折り返すと上下にはみ出す（LED メニューの "Work light"、タイトルバー中央の Cut ボタンの `#47 84% · −0:09` が 2 行になっていた。後者は中央カラムが `min-content` 幅なので、折り返せると最長の単語まで縮む）。
-
-### LED の壁バッファ（2026-09-28）
-`led.wall`（ライン毎の RGB `Uint8Array[]`、`layout.lineCounts` 由来）+ `led.wallVersion` が「壁に出ているべき色」の正。全モード（コマの照明 / faces / Houdini live / work light / chase の各ステップ）はまずここに書き、デバイスが繋がっていれば `pushWall()` で LINE→SHOW する。**デバイス無しでも 3D ビュー（`AddsubVisualizer` の LED 点群）に色が出る**（以前は `device.getLine` を読んでいたので未接続だと灰色、`fill()` は show イベントを出さないので work light も反映されなかった）。`showImage`/`showColors`/`showFaces` は未接続時 `null` を返す（throw しない。sequence は事前に `led.connected` を見る）。接続した瞬間に `shownKey` をリセットしてバッファ全体を送る。Houdini の `led:frame` も未接続で preview に乗る。
-
-### LED の基板が最後のフレームを覚える（2026-10-02、ws-fanout ファーム 0.2）
-ESP32 が最後に SHOW したフレーム（全粒の RGB と輝度上限）をフラッシュに保存し、**電源が入ると koma 無しでその絵を出す**。ユーザー指定で「覚えるのは koma ではなく基板」。**壁の基板には 2026-10-02 に 0.2 を書き込み済み**（起動時の INFO で `0.2`・8 ライン × 420 を確認）。
-  - **ビルド環境は最初のビルド（2026-09-18）と同じ組に固定**: `espressif32@3.4.0`（Arduino core 1.0.6）+ `FastLED@3.10.3`（`platformio.ini`）。**espressif32 7.1.3（core 2.0.17）+ FastLED 3.10.5 でビルドしたものは、通信も保存も動くが、何を送っても壁が白くなる**（2026-10-02 に一度これを焼いて発覚。RMT の出力が崩れていると見ている。原因は未調査）。
-  - **書き込み**: koma の LED を Disconnect → `dev_modules/ws-fanout` で `~/.platformio/penv/bin/pio run -d firmware` でビルド → **新しい esptool（`~/.platformio/packages/tool-esptoolpy`、4.11）で書く**。espressif32 3.4.0 付属の古い esptool（`pio run -t upload`）は、この基板をダウンロードモードに入れられず `Failed to connect` になる（`flash.py` が BOOT 長押しを求めるのはこのため）。新しい esptool なら BOOT 無しで入る:
+### The LED board remembers the last frame (2026-10-02, ws-fanout firmware 0.2)
+The ESP32 saves the last SHOWn frame (RGB of all pixels and the brightness cap) to flash and **shows that picture on power-up without koma**. User's decision: "the one that remembers is the board, not koma". **0.2 was flashed to the wall's board on 2026-10-02** (confirmed `0.2` and 8 lines × 420 in the startup INFO).
+  - **The build environment is pinned to the same set as the first build (2026-09-18)**: `espressif32@3.4.0` (Arduino core 1.0.6) + `FastLED@3.10.3` (`platformio.ini`). **A build with espressif32 7.1.3 (core 2.0.17) + FastLED 3.10.5 communicates and saves fine, but the wall goes white whatever is sent** (found by flashing this once on 2026-10-02. The RMT output is thought to be broken. Cause not investigated).
+  - **Flashing**: Disconnect the LED in koma → build in `dev_modules/ws-fanout` with `~/.platformio/penv/bin/pio run -d firmware` → **write with the new esptool (`~/.platformio/packages/tool-esptoolpy`, 4.11)**. The old esptool bundled with espressif32 3.4.0 (`pio run -t upload`) cannot put this board into download mode and gives `Failed to connect` (this is why `flash.py` asks for a long press of BOOT). The new esptool gets in without BOOT:
     ```sh
     cd dev_modules/ws-fanout/firmware
     FW=~/.platformio/packages/framework-arduinoespressif32@3.10006.210326
-    ~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32 --port <LED のポート> --baud 921600 \
+    ~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32 --port <LED port> --baud 921600 \
       write_flash -z --flash_mode dio --flash_freq 40m --flash_size detect \
       0x1000 $FW/tools/sdk/bin/bootloader_dio_40m.bin 0x8000 .pio/build/nodemcu-32s/partitions.bin \
       0xe000 $FW/tools/partitions/boot_app0.bin 0x10000 .pio/build/nodemcu-32s/firmware.bin
     ```
-  - **LED のポートの見分け方**: koma で LED を Disconnect し、`lsof /dev/cu.usbserial-*` で Chrome が手放したほうが LED（2026-10-02 は `cu.usbserial-0001`。Box Rig は `-7`、フライス盤は CH340 の `-83110`。CP2102 の 2 台はシリアル番号が同じ `0001` なので名前は挿し方で変わり得る）。
-  - 新しい esptool は PlatformIO の Python 環境に `intelhex` が要る（`~/.platformio/penv/bin/pip install intelhex`、導入済み）。
+  - **How to tell the LED's port**: Disconnect the LED in koma, and with `lsof /dev/cu.usbserial-*` the one Chrome let go of is the LED (on 2026-10-02 it was `cu.usbserial-0001`. Box Rig is `-7`, the mill is the CH340's `-83110`. The two CP2102 units have the same serial number `0001`, so the names can change with how they are plugged in).
+  - The new esptool needs `intelhex` in PlatformIO's Python environment (`~/.platformio/penv/bin/pip install intelhex`, already installed).
 
-- **ファーム**（`firmware/src/store.h` + `main.cpp`、詳細は ws-fanout の README）: SHOW のあとホストが 2 秒黙ったらフラッシュへ保存（内容が同じなら書かない）。起動時は保存を読んで SHOW → INFO。表示中のフレームを **1 秒おきに LED へ送り直す**ので、LED の 12V が基板より後に入っても、12V だけ入れ直しても 1 秒以内に点く。SHOW 待ちの LINE / FILL があるあいだは送り直さない。置き場所は `spiffs` パーティションを直接使うスロットの輪（書き込み途中で電源が落ちても前のフレームが残る）。
-- **読み戻し（READ コマンド）**: koma は接続時に基板のフレームを読み、壁バッファ（3D ビュー、ショットの LED 記録の元）をそれで始める（`led.restored` → `syncWallFromDevice`）。以前は接続直後のバッファが黒で、基板が何を出していても「黒で撮った」と記録されていた。接続しただけでは基板の絵を上書きしない。今のモード（work light > live > faces）に出すものがあるときだけ置き換わる。
-- **基板の再起動**（ポートは開いたまま）: ドライバが起動時の INFO を見て、手元の最新フレームと輝度上限を送り直す（保存前に落ちて 1 つ前の絵で起動した場合の差を埋める）。リセット時の ROM のブート文字による読み取りエラーではポートを閉じない。
-- **ポートが閉じてしまった場合**（USB は挿さったまま）: 最後に壁がいたポートだけを 3 秒おきに開き直して訊く（`serialDiscovery.reofferSerialPort`。他のポートは開かないので FluidNC の基板には触らない）。Disconnect を押したときは探しに行かない。USB の挿し直しは従来どおりブラウザの `connect` event → discovery。
-- 輝度上限は koma が接続のたびにプロジェクトの値（`led.brightnessCap`）を設定する。同じ値なら基板は何もしない。
-- 0.1 のファームのままでも koma は動く（読み戻し無し、起動時は消灯、従来どおり）。
-- **ホストが居ないあいだは絵が箱を回る（2026-10-22、ファーム 0.3、実機未書き込み）**: 有効なコマンドが 10 秒来ないと、基板は表示中のフレームを壁に沿って隣のストリップへ 1 歩ずつ移し、30 秒で 1 周させる（`config.h` の `IDLE_ROTATE_AFTER_MS` / `IDLE_ROTATE_PERIOD_MS` / `IDLE_ROTATE_DIRECTION`。+1 = 上から見て反時計回り）。テープの配線順ではなく**壁の上での隣**に伝える: ストリップの並びは `firmware/src/layout.h` の `layout::RING`（74 本、上から見て時計回り。L1 / L2 / R2 / F1 / F2 の配線は時計回り、B1 / B2 / R1 は反時計回り、F1 の 1 本目と F2 の最後は R / L 面の角）で、koma の `src/addsub/led/layout.ts` の写し。`src/addsub/led/layout.test.ts` がヘッダを読んで「全 74 本を 1 回ずつ・隣は 100 mm 以内・時計回り・蛇行の index が一致」を照合する（配置を変えたら両方を直す）。回すのは出力用コピー（`out`）だけで、ホストから見える `leds` と保存は送られたまま = READ は元の絵を返す。**ホストから何か届いた瞬間に元の絵に戻す**。そのために sender（`WsFanout`）は接続中 2 秒おきに PING を送るようになった（`keepaliveMs`、既定 2000、0 で無効。`WsFanout.test.ts`）。koma が繋がっているあいだは回らない（長秒露光の最中に回る心配はない）が、**PC のスリープや koma の終了・USB 抜けから 10 秒で回り始める**。書き込みは上の esptool の手順（LED を Disconnect してから）。`pio run` でのビルドは確認済み、**実機は未確認**（回る向き、1 歩 405 ms の見え方、PING が来た瞬間の戻り）。
-- **未確認（実機）**: `store.h` の保存ロジックをメモリ上の偽フラッシュで PC 上で試したところまで（輪の一周、保存の各段階での電源断 → 前のフレームが残る、壊れたスロットの読み飛ばし）。実際の保存・起動時の復帰・1 秒おきの送り直しは実機で未確認。見る点: (1) 1 秒おきの SHOW が長秒露光に写らないか（同じデータの再ラッチ。問題なら `config.h` の `REFRESH_INTERVAL_MS` を 0 か長めに）、(2) 保存（フラッシュ書き込み、数百 ms）と koma の送信が重なったときに 500 ms の再送で通ること、(3) リセット時に Chrome が非致命エラー → 新しい stream を出すか（駄目でも「ポートが閉じた場合」の経路で数秒で戻るはず）。koma 側の確認はヘッドレス Chromium + ページ内の偽ファーム 0.2（保存済みの絵で起動 → 接続で読み戻し / fill → 保存 → リセット / 保存前のリセット → koma が最新を送り直す / ポート断 → 再接続 / koma の再読み込み / Disconnect 後は探さない）と vitest。
+- **Firmware** (`firmware/src/store.h` + `main.cpp`, details in ws-fanout's README): saves to flash once the host has been silent for 2 seconds after a SHOW (does not write if the content is the same). At startup it reads the save and does SHOW → INFO. It **re-sends the displayed frame to the LEDs every 1 second**, so the LEDs light within 1 second even if the LED 12V comes up after the board, or only the 12V is cycled. It does not re-send while there are LINE / FILL waiting for SHOW. The storage is a ring of slots using the `spiffs` partition directly (the previous frame survives a power loss mid-write).
+- **Read-back (READ command)**: on connect, koma reads the board's frame and starts the wall buffer (3D view, the source of the shot's LED record) from it (`led.restored` → `syncWallFromDevice`). Previously the buffer right after connecting was black, and whatever the board was showing, it was recorded as "shot in black". Merely connecting does not overwrite the board's picture. It is replaced only when the current mode (work light > live > faces) has something to output.
+- **Board restart** (port stays open): the driver sees the startup INFO and re-sends its latest frame and brightness cap (covering the gap when the board went down before saving and started with the previous picture). Read errors from the ROM's boot characters at reset do not close the port.
+- **If the port did get closed** (USB still plugged in): it reopens and queries only the port where the wall last was, every 3 seconds (`serialDiscovery.reofferSerialPort`. Other ports are not opened, so the FluidNC boards are not touched). It does not go looking after Disconnect was pressed. Re-plugging USB goes through the browser's `connect` event → discovery as before.
+- koma sets the brightness cap to the project's value (`led.brightnessCap`) on every connect. If the value is the same, the board does nothing.
+- koma also works with firmware 0.1 as is (no read-back, off at startup, as before).
+- **While the host is absent, the picture circles the box (2026-10-22, firmware 0.3, not flashed to real hardware)**: if no valid command arrives for 10 seconds, the board shifts the displayed frame one step at a time to the neighboring strip along the wall, making one lap in 30 seconds (`IDLE_ROTATE_AFTER_MS` / `IDLE_ROTATE_PERIOD_MS` / `IDLE_ROTATE_DIRECTION` in `config.h`. +1 = counterclockwise seen from above). It passes to **the neighbor on the wall**, not in the tape's wiring order: the strip order is `layout::RING` in `firmware/src/layout.h` (74 strips, clockwise seen from above. The wiring of L1 / L2 / R2 / F1 / F2 is clockwise, B1 / B2 / R1 counterclockwise, F1's first strip and F2's last are at the corners of the R / L faces), a copy of koma's `src/addsub/led/layout.ts`. `src/addsub/led/layout.test.ts` reads the header and checks "all 74 strips once each, neighbors within 100 mm, clockwise, serpentine index matches" (if the layout changes, fix both). Only the output copy (`out`) is rotated; the `leds` visible to the host and the save stay as sent = READ returns the original picture. **The moment anything arrives from the host, it returns to the original picture**. For this, the sender (`WsFanout`) now sends a PING every 2 seconds while connected (`keepaliveMs`, default 2000, 0 disables. `WsFanout.test.ts`). It does not rotate while koma is connected (no worry of it rotating during a long exposure), but **it starts rotating 10 seconds after the PC sleeps, koma quits, or USB is unplugged**. Flashing follows the esptool procedure above (after Disconnecting the LED). Building with `pio run` is verified, **real hardware is unverified** (rotation direction, how a 405 ms step looks, the return the moment a PING arrives).
+- **Unverified (real hardware)**: only as far as trying the save logic of `store.h` on a PC with an in-memory fake flash (one lap of the ring, power loss at each stage of saving → the previous frame survives, skipping corrupted slots). The actual save, restore at startup and 1-second re-send are unverified on real hardware. Points to watch: (1) whether the 1-second SHOW shows up in long exposures (re-latching the same data. If a problem, set `REFRESH_INTERVAL_MS` in `config.h` to 0 or longer), (2) that when a save (flash write, a few hundred ms) and koma's send overlap, it gets through with the 500 ms retry, (3) whether at reset Chrome gives a non-fatal error → a new stream (even if not, it should come back in a few seconds via the "if the port did get closed" path). The koma-side verification is headless Chromium + an in-page fake firmware 0.2 (start with a saved picture → read back on connect / fill → save → reset / reset before save → koma re-sends the latest / port drop → reconnect / koma reload / no searching after Disconnect) and vitest.
 
-### ショットの LED 記録（2026-10-01）
-撮影した時点で壁に出ていた**全粒の RGB をそのまま記録**する。LED 画像が無い照明（faces / Houdini live / 手動 fill / work light）で撮ったショットでも「Recall Shot Lighting (LED)」が効く。
+### The shot's LED record (2026-10-01)
+**The RGB of all pixels** that were on the wall at the time of shooting is **recorded as is**. "Recall Shot Lighting (LED)" works even for shots taken with lighting that has no LED image (faces / Houdini live / manual fill / work light).
 
-- **記録**: `led.recordForShot()`（App.vue の `shoot()` が露光前に呼び、ショット確定時に await）。中身はデバイス側のバッファ（`device.getLine(i)` = 実際に LINE で送ったもの、gain 適用後）を露光時点でコピーしたもの。**壁が繋がっているときだけ**記録する（未接続のプレビュー用バッファは「送出した」ものではないので記録しない）。書き込みに失敗しても撮影は止めない（console.error のみ）。
-- **保存先**: プロジェクトフォルダの `led-wall/<SHA-1 先頭 16 桁>.ledwall`（`src/addsub/led/wallRecord.ts`）。内容ハッシュが名前なので、同じ照明のショットは 1 ファイルを共有する。形式は `'KLW1' | u8 ライン数 | u16le 粒数 × ライン | RGB…`（ws-fanout のライン順、3108 粒で 9,345 byte）。project.json には入れない（3000 コマで ~37 MB になり autosave が重くなるため）。
-- **ショット側**: `shot.led = {layoutVersion, wall?, brightnessCap?}`（`ShotLedRecord`）。`brightnessCap` はファームの輝度上限（記録のみ、recall では触らない）。旧ショットに残る `file`（照明の画像）は 2026-10-02 以降読まない。
-- **recall**（`sequence.recallLed`、右クリック「Recall Lighting (Shot / Plan)」）: 記録した粒を**そのまま**戻す（`led.showWallRecord`: gain 無し、ラインは現在の配置にクリップ）。**ショットが無い・粒の記録が無いセルでは、そのコマの plan の LED（Houdini の Send Plans、補間コマは前のキー）にフォールバックする**（2026-10-25。それまでは「no lighting recorded」で止まっていて、Send Plans で届いた照明を右クリックから出せなかった）。どちらも無ければ「no lighting recorded, and none planned」。「Move Rig to Shot / Plan Position」も同じ順（ショットの `rig` → plan → previz）で、どちらを使ったかを Shot Sequence のメッセージに出す。
-- **再演パス**: 記録した粒をそのまま出す（lift ぶんの縦ずらしはできない。面ごと一様な faces なら問題なし）。
+- **Recording**: `led.recordForShot()` (`shoot()` in App.vue calls it before the exposure and awaits it when the shot is finalized). The content is a copy, at exposure time, of the device-side buffer (`device.getLine(i)` = what was actually sent with LINE, after gain). It records **only when the wall is connected** (the preview buffer when not connected is not something "sent out", so it is not recorded). A write failure does not stop shooting (console.error only).
+- **Location**: `led-wall/<first 16 digits of SHA-1>.ledwall` in the project folder (`src/addsub/led/wallRecord.ts`). The content hash is the name, so shots with the same lighting share one file. The format is `'KLW1' | u8 line count | u16le pixel count × lines | RGB…` (ws-fanout line order, 9,345 bytes for 3108 pixels). Not put in project.json (it would be ~37 MB for 3000 frames and make autosave heavy).
+- **Shot side**: `shot.led = {layoutVersion, wall?, brightnessCap?}` (`ShotLedRecord`). `brightnessCap` is the firmware's brightness cap (record only, recall does not touch it). `file` (the lighting image) left in old shots is not read from 2026-10-02 on.
+- **recall** (`sequence.recallLed`, right-click "Recall Lighting (Shot / Plan)"): restores the recorded pixels **as is** (`led.showWallRecord`: no gain, lines clipped to the current layout). **In cells with no shot or no pixel record, it falls back to the LED of that frame's plan (Houdini's Send Plans; interpolated frames use the previous key)** (2026-10-25. Before that it stopped with "no lighting recorded", and lighting delivered by Send Plans could not be shown from the right-click). If neither exists: "no lighting recorded, and none planned". "Move Rig to Shot / Plan Position" uses the same order (the shot's `rig` → plan → previz) and shows which was used in the Shot Sequence message.
+- **Replay pass**: outputs the recorded pixels as is (no vertical shift by the lift is possible. No problem for faces uniform per face).
 
-### LED の画像指定を削除（2026-10-02）
-展開図の画像（`previz/led/NNNN.png`）で照明を指定する経路を全部外した（ユーザー指定）。照明は faces / Houdini live / 手動 fill / 記録の recall だけ。
+### Removed image-specified LED lighting (2026-10-02)
+All paths that specify lighting with the unfolded-view image (`previz/led/NNNN.png`) were removed (user's decision). Lighting is only faces / Houdini live / manual fill / recall of a record.
 
-- 削除: `led/sampler.ts`・`led/decode.ts`、LED ストアの `showImage` / `showImageBlob` / `showFile` / `ensureFrame` / `followCapture` / `shown` / `lift`、LED パネルの Frame ボタン・Follow・Shown・Top Y、タイトルバーの Follow、`project.addsub.led.topFilmY`、previz の `led` パスと `ledTopFilmY`、配置の `u` / `imageWidth`、`shot.led.file`、Houdini の `export_set_json()` の `image_width` / `u`。
-- 残したもの: `project.addsub.led.gain`（live の色に掛かる）、配置の `pitch`、ショットの粒の記録（上）。
-- **work light / chase のあと**: 以前は follow がコマの照明を出し直していた。今は点ける直前の壁バッファを覚えておき、終わったら戻す（`covered`）。live / faces がオンならそちらを出し直す。work light 中に別の照明を出したら（fill、recall など）覚えた絵は捨てる。
-- **シーケンスの `led` ステップ**: 通常の撮影では work light を切って `led.ensureShown()`（溜まっている変更を通したあと、壁バッファをもう一度送って ACK を待つ）。壁が未接続なら何もしない（以前は「no LED image」の warning）。再演は記録した粒を戻す。記録が無ければ warning で飛ばす。
-- 古いデータ: project.json の `led.topFilmY`、frames.json の `led`、set.json の `u` / `imageWidth`、ショットの `led.file` は残っていても無視する（消しには行かない）。
-- 確認: vitest、ヘッドレス Chromium（壁未接続）で fill → work light オン / オフ → 元の色に戻る、素早いオン / オフ、faces との組み合わせ、LED パネルの表示。**壁を繋いだ状態（実機・MockDevice）と、シーケンスの led ステップ、再演は未確認。**
-- ファイルは消さない（ショットを消しても `led-wall/` は残る。1 照明 9 KB）。relay の表示用コピーには送っていない。
-- 確認済（Playwright + `MockDevice`）: faces で記録 → 消灯 → recall で全ライン一致、同じ照明は同じファイル、lift 変更時の分岐、未接続では記録なし。実機は未。
+- Removed: `led/sampler.ts` and `led/decode.ts`, the LED store's `showImage` / `showImageBlob` / `showFile` / `ensureFrame` / `followCapture` / `shown` / `lift`, the LED panel's Frame button, Follow, Shown, Top Y, the title bar's Follow, `project.addsub.led.topFilmY`, previz's `led` path and `ledTopFilmY`, the layout's `u` / `imageWidth`, `shot.led.file`, `image_width` / `u` of Houdini's `export_set_json()`.
+- Kept: `project.addsub.led.gain` (applied to live colors), the layout's `pitch`, the shot's pixel record (above).
+- **After work light / chase**: previously follow re-output the frame's lighting. Now the wall buffer just before turning it on is remembered and restored when done (`covered`). If live / faces is on, that is re-output instead. If another lighting is output during work light (fill, recall, etc.), the remembered picture is discarded.
+- **The sequence's `led` step**: in normal shooting it turns work light off and calls `led.ensureShown()` (after flushing pending changes, sends the wall buffer once more and waits for ACK). Does nothing if the wall is not connected (previously a "no LED image" warning). Replay restores the recorded pixels. If there is no record, it skips with a warning.
+- Old data: `led.topFilmY` in project.json, `led` in frames.json, `u` / `imageWidth` in set.json and the shot's `led.file` are ignored even if present (not actively deleted).
+- Verification: vitest, headless Chromium (wall not connected) with fill → work light on / off → returns to the original color, quick on / off, combination with faces, the LED panel display. **With the wall connected (real hardware, MockDevice), the sequence's led step, and replay are unverified.**
+- Files are not deleted (`led-wall/` remains even if shots are deleted. 9 KB per lighting). Not sent to the relay's display copy.
+- Verified (Playwright + `MockDevice`): record with faces → off → recall matches on all lines, the same lighting gives the same file, the branch on lift change, no record when not connected. Real hardware not yet.
 
-### LED 配置のハードコードと出力モードのラジオ（2026-10-16）
-- **配置は GUI でいじらない**（ユーザー指定）。`src/addsub/led/layout.ts` の定数が唯一の正: `LED_STRIPS`（ライン毎のストリップの [x, z]）、`LED_PITCH` = 1370 / 41 ≈ 33.41 mm、`LED_TOP_Y` 1265 / `LED_BOTTOM_Y` −105（42 粒）、`LED_WALL`（LED 面: x = ±900、z = −900（B）/ +1000（F））。`LED_LAYOUT = buildLedLayout()`。Houdini の `/obj/LED_box`（`10_addsub_boxrig.hiplc`、m 単位、原点 = リグの Work 原点）を MCP で読み、全 3108 粒を 0.001 mm 以内で一致確認した。
-  - L1 z 850→50、L2 z −50→−850（x −900）、B1 x −50→−850、B2 x 850→50（z −900）、R1 z −50→−850、R2 z 50→850（x 900）。**F1 の 1 本目は R 面（x 900, z 950）、F2 の 10 本目は L 面（x −900, z 950）に回り込み**、残り 18 本が z 1000 に x 850→−850。ライン毎に 9 本（F は 10 本）、各ラインの 1 本目は上→下で蛇行。粒数 378 ×6 + 420 ×2 = 3108。
-  - 壁が変わったら定数を直して `LED_LAYOUT_VERSION`（`config.ts`、いま 2）を上げる。ショットの `led.layoutVersion` に入る。Houdini 側 `koma_bridge.py` の `layout_version` 既定も 2（`led:frame` の版チェックに合わせる）。
-  - 削除: `LedLayoutParams` / `DEFAULT_LED_LAYOUT` / `project.addsub.led.layout` / `layoutVersion`（旧ファイルの残骸は `migrateAddsubData` が消す）、LED パネルの Layout…、`set.json` の `led`（`ledLayoutFromSet`、`previz.setLed`。`geometry` は残る）。3D ビューの枠線は `LED_WALL` から。Gain は LED パネルに常時表示。
-  - ファームは全ライン 420 なので「Line counts differ: firmware 420/… vs layout 378/…」は従来どおり出る。
-- **出力モードはラジオ**（`led.mode: 'off' | 'work' | 'live' | 'faces'`、`setMode()`。LED パネル / タイトルバーのメニュー / Houdini Live パネルの 3 か所、同じ `Tq.InputRadio`）。以前の Off ボタン + Work light / Live / Faces の 3 トグルは分かりづらいとのユーザー指摘。
-  - **Off** = koma は何も出さない。選ぶと消灯（`blackout()`）。手動 fill や「Recall Shot Lighting」は壁にそれを出してモードを off に落とす（タイトルバーの表示は `off (manual)`）。接続しただけでは基板の絵を上書きしない（従来どおり）。
-  - **Work light** は入る前のモードを覚え、`leaveWorkLight()`（シーケンスの `led` ステップ、recall の前）でそこへ戻る。戻り先が off なら点ける前の壁（`covered`）を復元。ユーザーがラジオで Off を選んだときは復元せず消灯。
-  - chase の終わりの復元は従来どおり（モードが off なら `covered`、live / faces なら出し直し）。
-  - 確認: vitest（配置の spot 値、粒数、蛇行、回り込み）。ブラウザでの確認はハード無し。
+### Hard-coded LED layout and the output-mode radio (2026-10-16)
+- **The layout is not edited in the GUI** (user's decision). The constants in `src/addsub/led/layout.ts` are the only source of truth: `LED_STRIPS` ([x, z] of the strips per line), `LED_PITCH` = 1370 / 41 ≈ 33.41 mm, `LED_TOP_Y` 1265 / `LED_BOTTOM_Y` −105 (42 pixels), `LED_WALL` (LED faces: x = ±900, z = −900 (B) / +1000 (F)). `LED_LAYOUT = buildLedLayout()`. Houdini's `/obj/LED_box` (`10_addsub_boxrig.hiplc`, in m, origin = the rig's Work origin) was read via MCP, and all 3108 pixels were confirmed to match within 0.001 mm.
+  - L1 z 850→50, L2 z −50→−850 (x −900), B1 x −50→−850, B2 x 850→50 (z −900), R1 z −50→−850, R2 z 50→850 (x 900). **F1's 1st strip wraps around to the R face (x 900, z 950), F2's 10th to the L face (x −900, z 950)**, and the remaining 18 are at z 1000 with x 850→−850. 9 strips per line (10 for F), each line's 1st strip runs top→bottom, serpentine. Pixel count 378 ×6 + 420 ×2 = 3108.
+  - If the wall changes, fix the constants and bump `LED_LAYOUT_VERSION` (`config.ts`, currently 2). It goes into the shot's `led.layoutVersion`. The default `layout_version` of `koma_bridge.py` on the Houdini side is also 2 (to match the version check of `led:frame`).
+  - Removed: `LedLayoutParams` / `DEFAULT_LED_LAYOUT` / `project.addsub.led.layout` / `layoutVersion` (leftovers in old files are removed by `migrateAddsubData`), the LED panel's Layout…, the `led` of `set.json` (`ledLayoutFromSet`, `previz.setLed`. `geometry` remains). The frame lines in the 3D view come from `LED_WALL`. Gain is always shown in the LED panel.
+  - The firmware has 420 on all lines, so "Line counts differ: firmware 420/… vs layout 378/…" still appears as before.
+- **The output mode is a radio** (`led.mode: 'off' | 'work' | 'live' | 'faces'`, `setMode()`. In 3 places, the LED panel / the title bar menu / the Houdini Live panel, the same `Tq.InputRadio`). The user pointed out that the previous Off button + 3 toggles Work light / Live / Faces was hard to understand.
+  - **Off** = koma outputs nothing. Selecting it turns the wall off (`blackout()`). Manual fill and "Recall Shot Lighting" put that on the wall and drop the mode to off (the title bar shows `off (manual)`). Merely connecting does not overwrite the board's picture (as before).
+  - **Work light** remembers the mode before entering and returns to it with `leaveWorkLight()` (the sequence's `led` step, before recall). If the return mode is off, it restores the wall from before it was turned on (`covered`). When the user picks Off on the radio, it turns off without restoring.
+  - Restoration at the end of chase is as before (`covered` if the mode is off, re-output if live / faces).
+  - Verification: vitest (spot values of the layout, pixel count, serpentine, wrap-around). Browser verification was without hardware.
+### Lens table and focus modes (2026-10-17)
+The Sigma 105mm Macro is a different lens from its marking at close range (pinhole focal length = f′(1 + m); measured, it is equivalent to 115-200 mm, not 105. Houdini's default `aperture` 41.42 is also wider than the fp's 35.9). To match CG, koma holds a **table per focus setting**: `project.addsub.lens` (`LensCalibration`: `sensorWidth` 35.9 / `originOffset` / `farStep` / `samples[]`), pure functions in `src/addsub/lens.ts` (vitest).
 
-### レンズ表とフォーカスモード（2026-10-17）
-Sigma 105mm Macro は近接で刻印と別物になる（ピンホール焦点距離 = f′(1 + m)、実測では 105 ではなく 115〜200 mm 相当。Houdini の `aperture` 既定 41.42 も fp の 35.9 より広い）。CG と合わせるため、**焦点設定ごとの表**を koma が持つ: `project.addsub.lens`（`LensCalibration`: `sensorWidth` 35.9 / `originOffset` / `farStep` / `samples[]`）、純関数は `src/addsub/lens.ts`（vitest）。
+- **Measurement sheet** (Camera Control › Lens, "Paste" = clipboard, "Open…" = TSV / CSV): columns are `撮影距離 · Normalized Focus Distance · 画面中心から左端まで (mm)`, header row is skipped. 1 row = 1 target focused at that focus setting. **The shooting distance is the distance from the entrance pupil** (user's decision 2026-10-17, `originIsPupil` default on), so f = S·D/h is determined by that row alone, and the pupil position (forward of the rotation center) is taken from Calibration's `pupilOffset` z (the table's `distance` is relative to the rotation center = D + pupil). To measure from a reference point other than the pupil, turn `originIsPupil` off and enter `originOffset` (how many mm forward of the rotation center the reference point is); adding a 4th column with "the value read after moving the camera `farStep` (default 100 mm) farther without touching focus" gives that setting's f and Δ from the slope and intercept of the line (with 5 columns, the 4th is the far-side distance). If even one row has a 4th column, the other rows borrow a Δ interpolated from it by focus value.
+- **Fit result** `LensTable` (focus → in-focus distance / pinhole focal / pupil, all in mm from the rotation center). `lensAtFocus` / `focusForDistance` are piecewise linear, clamped outside the range. If the project has a real folder, **`calibration.json`** is written automatically (`stores/lens.ts`, the "koma writes, Houdini reads" of §13.1).
+- **Focus mode** (`project.addsub.focus.mode`, radio in the Lens panel): `normalized` = send Camera Control's 0-1 as is / `distance` = mm input in the Lens panel (converted to the normalized value by the table and sent; the Camera Control side is read-only) / `target` = **autofocus**: the distance along the optical axis to `focus.target` (Work coordinates mm; there is a button to copy the "Aim Camera at Work Point" point) is computed from the rig's WPos (`workAxesToCameraPose` → projected from the rotation center onto the `R·(0,0,−1)` direction), converted to the normalized value by the table and sent to the camera (300 ms throttle, not sent if the difference is under 0.003). During target, Go to Plan's `focusDistance` is not applied (`sequence.ts`). shoot condition: no table / the camera does not accept it (**the Sigma fp can only write the focus position in AF mode** — `TethrSigma.getFocusDistanceDesc`) / rig not reporting / outside the table's range (warning) / the camera is still 0.01 or more from the target.
+- **Focus in the Plan panel** is shown in mm if there is a table (stored as the normalized value as before). The issue where the input was disabled for a range-type config when the plan had no value was fixed by showing the camera's current value dimmed and writing to the plan on the first edit (the same value echoed back is not treated as an edit).
+- **Houdini** `scripts/houdini/koma_lens.py` (`load` / `at_focus` / `at_distance` / `at_pupil_distance` / `camera_values` / `apply` / `setup` / `focus_distance_mm`) and the shelf tool **Lens Setup**: adds a "Koma Lens" folder to the camera (`koma_project` / **`koma_focus_target`** (object reference) / `koma_focus_mm` / `koma_unit`) and puts Python expressions on `aperture` / `focal` / `focus`. **If a target object (Null) is set, the table is looked up by the distance of its position projected onto the camera's optical axis (−Z)**, otherwise by `koma_focus_mm`. The distance is from the camera origin = entrance pupil, so the lookup is shifted by `pupil` relative to the table's rotation-center-based distance (`at_pupil_distance`, 3 iterations in case the pupil moves with focus). If the camera or the Null moves, focal / focus follow; if koma rewrites `calibration.json` (reloaded by mtime), that follows too. The shelf tool creates a Null at `/obj/focus_target` if there is no target. **Applied to `/obj/cam` in `10_addsub_boxrig.hiplc` via MCP on 2026-10-18** (`/obj/focus_target` created at the origin. Camera height 392 mm → focal 168.5 / focus 0.392 m; raising the Null +100 mm follows to focal 256.9 / focus 0.292. The hip is unsaved).
+- The measurement sheet itself is `scripts/lens/sigma-105-macro-2026-10-17.tsv` (24 rows, distance from the pupil). By f = S·D/h, n 0 → 313 mm, 0.448 → 169, 0.777 → 128 (on the way to 105 at infinity). The 765 row (104.2) is 2-3 mm smaller than the trend of its neighbors, possibly a misreading.
+- **Focus trim (2026-10-23)**: on real hardware "focus lands about 15 mm beyond the aimed point", so `project.addsub.lens.focusTrim` (mm, default 0, "Focus trim" in the Lens panel) was added. `fitLensTable` adds it as is to the in-focus distance of every row (+15 = tells the table that focus is 15 mm farther than the sheet's distance). **focal and pupil are not changed** (the image width at the target does not depend on where focus lands). Affects the inverse lookup of Distance / Target modes, the mm display in the Plan panel, and `calibration.json` (Houdini). The cause is undetermined (offset in the focus-by-wire reported value, a wrong estimate of the pupil position, the measurement's reference point). If the **scale** of the Houdini overlay is also off by a few %, the cause is the reference point of the distance, and then adding it to the sheet's distance column and re-reading is the correct fix (focal changes too).
+- **Focal Length comes from the table** (2026-10-18, user's decision): the lens always returns the marked 105 as focal length, but what the picture actually is is the table's pinhole focal length. When there is a table, Camera Control's F.L. shows `lens.focalLength` (the focal looked up in the table from the current normalized focus, 1 decimal) read-only (`overrides` prop of `CameraControl`, generic), and the shot's `cameraConfigs.focalLength` is also overwritten with that value at capture (`App.vue shoot()`). The camera's reading only remains in `project.cameraConfigs`.
+- **`machine.wpos` does not fall back to MPos** (2026-10-17, user's decision): previously `wpos` returned `mpos` as is before the WCO arrived, so the Target mode distance was computed in machine coordinates (around Y −1300) and stuck to the near end of the table. Now it is `{}` until the WCO arrives (readers already guard with `?? 0` or `!== undefined`). addsub's distance calculation uses `rigWork.toWork(rig.mpos)` like everything else.
+- Checked: vitest (parse, fit, borrowing the pupil, interpolation, inverse lookup), headless Chromium (paste → 25 readings / 24 rows, switching the radio to target gives "Box Rig not connected"). **mm input / autofocus on a real camera and the distance calculation on the real rig are unverified.**
 
-- **測定シート**（Camera Control › Lens の「Paste」= クリップボード、「Open…」= TSV / CSV）: 列は `撮影距離 · Normalized Focus Distance · 画面中心から左端まで (mm)`、ヘッダ行は飛ばす。1 行 = その焦点設定に合わせた 1 ターゲット。**撮影距離は入射瞳からの距離**（ユーザー指定 2026-10-17、`originIsPupil` 既定 on）なので f = S·D/h がその行だけで決まり、瞳の位置（回転中心から前へ）は Calibration の `pupilOffset` z から取る（表の `distance` は回転中心基準 = D + 瞳）。瞳以外の基準点から測る場合は `originIsPupil` を切って `originOffset`（基準点は回転中心から何 mm 前か）を入れ、4 列目に「カメラを `farStep`（既定 100 mm）遠ざけてピントを触らずに読んだ値」を足すと、その設定の f と Δ が直線の傾きと切片で出る（5 列なら 4 列目が遠い側の距離）。4 列目のある行が 1 つでもあれば、他の行はそこから焦点値で補間した Δ を借りる。
-- **フィット結果** `LensTable`（focus → in-focus distance / pinhole focal / pupil、全部回転中心から mm）。`lensAtFocus` / `focusForDistance` は区分線形、範囲外はクランプ。プロジェクトに実フォルダがあれば **`calibration.json`** を自動で書く（`stores/lens.ts`、§13.1 の「koma が書き Houdini が読む」）。
-- **フォーカスモード**（`project.addsub.focus.mode`、Lens パネルのラジオ）: `normalized` = Camera Control の 0〜1 をそのまま打つ / `distance` = Lens パネルの mm 入力（表で正規化値に直して送る、Camera Control 側は読み取り専用） / `target` = **オートフォーカス**: `focus.target`（Work 座標 mm。「Aim Camera at Work Point」の点をコピーするボタンあり）までの光軸方向の距離をリグの WPos から出し（`workAxesToCameraPose` → 回転中心から `R·(0,0,−1)` 方向に射影）、表で正規化値にしてカメラへ（300 ms スロットル、差 0.003 未満は送らない）。target 中は Go to Plan の `focusDistance` を適用しない（`sequence.ts`）。shoot condition: 表が無い / カメラが受け付けない（**Sigma fp はフォーカス位置を AF モードのときしか書けない** — `TethrSigma.getFocusDistanceDesc`）/ リグ未報告 / 表の範囲外（warning）/ カメラがまだ目標に 0.01 以上届いていない。
-- **Plan パネルの Focus** は表があれば mm 表示（保存は従来どおり正規化値）。range 型の config で plan に値が無いと入力が disabled になっていた件は、カメラの現在値を薄く見せて最初の編集で plan に書く形に直した（echo された同じ値は編集と見なさない）。
-- **Houdini** `scripts/houdini/koma_lens.py`（`load` / `at_focus` / `at_distance` / `at_pupil_distance` / `camera_values` / `apply` / `setup` / `focus_distance_mm`）とシェルフ **Lens Setup**: カメラに「Koma Lens」フォルダ（`koma_project` / **`koma_focus_target`**（オブジェクト参照）/ `koma_focus_mm` / `koma_unit`）を足し、`aperture` / `focal` / `focus` に Python 式を張る。**目標オブジェクト（Null）が設定されていれば、その位置をカメラの光軸（−Z）に射影した距離**で表を引き、無ければ `koma_focus_mm`。距離はカメラ原点 = 入射瞳からなので、表の回転中心基準の distance とは `pupil` ぶんずらして引く（`at_pupil_distance`、瞳が焦点で動く場合は 3 回反復）。カメラか Null が動けば focal / focus が追従、koma が `calibration.json` を書き直せば（mtime で再読込）それも追従。シェルフは目標が無ければ `/obj/focus_target` の Null を作る。**2026-10-18 に MCP 経由で `10_addsub_boxrig.hiplc` の `/obj/cam` に適用済み**（`/obj/focus_target` を原点に作成。カメラ高さ 392 mm → focal 168.5 / focus 0.392 m、Null を +100 mm 上げると focal 256.9 / focus 0.292 に追従。hip は未保存）。
-- 測定シート本体は `scripts/lens/sigma-105-macro-2026-10-17.tsv`（24 行、瞳からの距離）。f = S·D/h で n 0 → 313 mm、0.448 → 169、0.777 → 128（無限遠の 105 へ向かう途中）。765 の行（104.2）は前後の傾向から 2〜3 mm 小さく、読み違いの可能性。
-- **Focus trim（2026-10-23）**: 実機で「狙った点より 15 mm くらい向こうにピントが来る」ので、`project.addsub.lens.focusTrim`（mm、既定 0、Lens パネルの「Focus trim」）を足した。`fitLensTable` が全行の in-focus distance にそのまま加える（+15 = シートの距離より 15 mm 遠くで合焦している、と表に教える）。**focal と pupil は変えない**（ターゲットでの画面幅はピントの当たり所に依存しないため）。Distance / Target モードの逆引き、Plan パネルの mm 表示、`calibration.json`（Houdini）に効く。原因は未確定（フォーカス・バイ・ワイヤの報告値のずれ、瞳位置の見込み違い、測定の基準点）。Houdini のオーバーレイの**縮尺**も数 % ずれているなら、原因は距離の基準点で、そのときはシートの距離列に足して読み直すほうが正しい（focal も変わる）。
-- **Focal Length は表から**（2026-10-18、ユーザー指定）: レンズは焦点距離としていつも刻印の 105 を返すが、絵の実体は表のピンホール焦点距離。表があるとき Camera Control の F.L. は `lens.focalLength`（いまの正規化フォーカスを表で引いた focal、小数 1 桁）を読み取り専用で出し（`CameraControl` の `overrides` prop、汎用）、ショットの `cameraConfigs.focalLength` も撮影時にその値で上書きする（`App.vue shoot()`）。カメラの読みは `project.cameraConfigs` に残るだけ。
-- **`machine.wpos` は MPos にフォールバックしない**（2026-10-17、ユーザー指定）: 以前は WCO が届く前に `wpos` が `mpos` をそのまま返していて、Target モードの距離が機械座標（Y −1300 付近）で計算されて表の近端に張り付いた。今は WCO が来るまで `{}`（読む側は `?? 0` か `!== undefined` のガード済み）。addsub の距離計算は他と同じく `rigWork.toWork(rig.mpos)`。
-- 確認: vitest（パース・フィット・瞳の貸し借り・補間・逆引き）、ヘッドレス Chromium（貼り付け → 25 読み / 24 行、ラジオで target にすると「Box Rig not connected」）。**実カメラでの mm 入力 / オートフォーカス、実機リグでの距離計算は未確認。**
+### Direct control from Houdini (2026-09-28, implementation of §13.2)
+Houdini's LED point cloud (1 point = 1 pixel, ws-fanout line order, `Cd` = 0-1 RGB, `face` attribute = line name L1…F2, P is Box Rig machine coordinates in m) is fed to koma both via file (layout) and in real time (color, camera, frame).
 
-### Houdini からの直接制御（2026-09-28、§13.2 の実装）
-Houdini の LED 点群（1 点 = 1 粒、ws-fanout のライン順、`Cd` = 0-1 RGB、`face` 属性 = ライン名 L1…F2、P は Box Rig 機械座標 m）を、ファイル経由（配置）とリアルタイム（色・カメラ・フレーム）の両方で koma に流す。
+- **Layout = `previz/set.json`**: added `led.frame: "rig"` (default `world`) and `led.unit: "m"` (default mm). koma converts to world with `rigOffset`, so the LEDs can be written in physical coordinates fixed to the rig (set.json is unchanged by recalibration). Exported by `export_set_json()` in `scripts/houdini/koma_bridge.py`.
+- **Real time = koma-relay's `role=control`**: a third kind of client. `{type:'control', topic, data}` is forwarded as is to capture (koma); it can receive state broadcasts like exhibit. It needs the same token as capture. On the koma side `relay.onControl(topic, handler)` (generic) → `src/addsub/stores/houdini.ts` wires the topics, switches in `HoudiniPanel.vue` (right pane "Houdini Live"). **Nothing moves just because Houdini connected** (a switch per topic).
+  - `led:frame` `{rgb: base64 (all lines concatenated, 3 byte/pixel), layoutVersion}` → `led.pushLiveFrame()`. The LED store's **`mode === 'live'`** (the `liveLight` toggle until 2026-10-16). Of frames arriving during a latch, only the latest is kept (no lag when scrubbing). `led.showColors()` is the generic API that outputs pixel colors directly (no image sampling, gain is applied).
+  - `rig:pose` `{position, rotation|angles, frame: film|world|rig, unit}` or `{axes:{x,y,z,a,b,c}}` → IK → only when inside `rigLimits`, the sequence is stopped, and Idle/Jog: an absolute jog with `$J=G90 G53` (the previous jog is cancelled with 0x85, 200 ms interval, `addsub.houdini.rigFollowFeed` default 600 mm/min). **`rigFollow` is not persisted and is off at startup**, and turns off automatically when a sequence starts.
+  - `timeline:frame` `{frame}` (previz number) → subtract `previzFrameOffset` and go to that preview frame (`followTimeline`, default on).
+- **Houdini side `scripts/houdini/koma_bridge.py`**: no dependencies (a minimal WebSocket client using only the standard library, with a reader thread that answers the relay's ping with pong). `KomaBridge(url).send_led(geo)` / `send_camera(cam)` / `send_pose()` / `send_axes()` / `send_frame()`, playbar linkage with `follow_playbar(led_node=, camera=)`. Verified working (relay + fake capture + Python, forwarding of the 3 topics and ping survival). The browser side (switch in koma itself → LED/rig) is unverified both on real hardware and with a hardware-less mock.
+- **Shelf "Koma"** (2026-10-01, `scripts/houdini/toolbar/koma.shelf` + `koma_shelf.py`): `python3 scripts/houdini/install.py [21.0]` writes `$HOUDINI_USER_PREF_DIR/packages/koma.json` (`hpath` = `scripts/houdini`, env `KOMA_HOUDINI`) → restart Houdini → + in the shelf area > Shelves > Koma. Tools: **LED Live** (toggle for playbar linkage; sends the frame number and LED colors every frame) / **LED Send** (the current frame once) / **Koma Stop** (stop linkage + disconnect) / **Export Set** (pick the project folder and write `previz/set.json`) / **Koma Settings** (relay URL, token, LED node, camera). Settings are in `$HOUDINI_USER_PREF_DIR/koma_bridge.json`. The LED node is the saved one, or else the selected SOP (saved the first time). The connection and the playbar callback are held by the module, so they last for the Houdini session. Checked with hython (loading the shelf, a single send, linkage on/off, the error when the relay is unreachable, set.json); hython has no playbar, so it was fired with a stand-in. **Button operation in GUI Houdini and the real playbar are unverified.**
+- (2026-10-02) Lighting by unfolded-view PNG was abolished. Direct colors from Houdini are the way to specify lighting, on the premise that Houdini knows the filmLift shift.
 
-- **配置 = `previz/set.json`**: `led.frame: "rig"`（既定 `world`）と `led.unit: "m"`（既定 mm）を追加。koma が `rigOffset` で world に直すので、LED はリグと一体の物理座標のまま書ける（校正し直しても set.json は不変）。書き出しは `scripts/houdini/koma_bridge.py` の `export_set_json()`。
-- **リアルタイム = koma-relay の `role=control`**: 第三のクライアント種。`{type:'control', topic, data}` を capture（koma）へそのまま転送、state 配信は exhibit と同じく受け取れる。token は capture と同じものが要る。koma 側は `relay.onControl(topic, handler)`（汎用）→ `src/addsub/stores/houdini.ts` がトピックを配線、`HoudiniPanel.vue`（右ペイン "Houdini Live"）にスイッチ。**Houdini が繋がっただけでは何も動かない**（各トピックにスイッチ）。
-  - `led:frame` `{rgb: base64（全ライン連結・3 byte/粒）, layoutVersion}` → `led.pushLiveFrame()`。LED ストアの **`mode === 'live'`**（2026-10-16 まで `liveLight` トグル）。latch 中に来たフレームは最新だけ残す（スクラブで遅れない）。`led.showColors()` が粒色を直接出す汎用 API（画像サンプル無し、gain は適用）。
-  - `rig:pose` `{position, rotation|angles, frame: film|world|rig, unit}` または `{axes:{x,y,z,a,b,c}}` → IK → `rigLimits` 内・シーケンス停止中・Idle/Jog のときだけ、`$J=G90 G53` の絶対ジョグ（直前のジョグは 0x85 でキャンセル、200 ms 間隔、`addsub.houdini.rigFollowFeed` 既定 600 mm/min）。**`rigFollow` は永続化せず起動時 off**、シーケンス開始で自動 off。
-  - `timeline:frame` `{frame}`（previz 番号）→ `previzFrameOffset` を引いてプレビューフレームへ（`followTimeline`、既定 on）。
-- **Houdini 側 `scripts/houdini/koma_bridge.py`**: 依存なし（標準ライブラリだけの最小 WebSocket クライアント、relay の ping に pong を返すリーダースレッド付き）。`KomaBridge(url).send_led(geo)` / `send_camera(cam)` / `send_pose()` / `send_axes()` / `send_frame()`、`follow_playbar(led_node=, camera=)` で playbar 連動。動作確認済（relay + 偽 capture + Python、3 トピックの転送と ping 生存）。ブラウザ側（koma 本体でのスイッチ→LED/リグ）は実機・ハード無し mock ともに未確認。
-- **シェルフ「Koma」**（2026-10-01、`scripts/houdini/toolbar/koma.shelf` + `koma_shelf.py`）: `python3 scripts/houdini/install.py [21.0]` が `$HOUDINI_USER_PREF_DIR/packages/koma.json`（`hpath` = `scripts/houdini`、env `KOMA_HOUDINI`）を書く → Houdini を再起動 → シェルフ領域の + > Shelves > Koma。ツール: **LED Live**（playbar 連動のトグル。フレーム番号と LED 色を毎フレーム送る）/ **LED Send**（いまのフレームを 1 回）/ **Koma Stop**（連動停止 + 切断）/ **Export Set**（プロジェクトフォルダを選んで `previz/set.json`）/ **Koma Settings**（relay URL・token・LED ノード・カメラ）。設定は `$HOUDINI_USER_PREF_DIR/koma_bridge.json`。LED ノードは保存済みのもの、無ければ選択中の SOP（初回に保存）。接続と playbar コールバックはモジュールが保持するので Houdini セッション中は続く。確認は hython（シェルフの読み込み、1 回送信、連動のオン/オフ、relay 不通のエラー、set.json）で、playbar は hython に無いので代役で発火させた。**GUI の Houdini でのボタン操作と実 playbar は未確認。**
-- （2026-10-02）展開図 PNG での照明は廃止。Houdini からの直接色が照明の指定手段で、filmLift のシフトは Houdini が知っている前提。
+**The 3 tools on the Houdini shelf (2026-10-16)** — the user's requests: "LED and camera of every frame in in-out onto the current layer", "sync the rig to Houdini's camera", "LED updates live with the cook".
+- **LED Live** (`toggle_led_live`, the old `toggle_follow` is an alias): follows **the LED node's cook**, not the playbar. `KomaBridge.follow_live()` checks every 100 ms with `hou.ui.addEventLoopCallback`, cooks if `node.needsToCook()`, and sends `led:frame` if `cookCount()` changed (upstream parameter changes show on the wall even for a node that is not displayed). The frame number is also sent on change. hython has no event loop, so this is UI-only. On the koma side, as before, Houdini Live > LED = Live.
+- **Camera Live** (`toggle_camera_live`): in the same polling, sends `rig:pose` whenever the camera's `worldTransform()` changes (moving in the viewport, playbar, parameters, any of them). The camera is `camera` in Koma Settings; if unset, the selected cam object is used and saved. koma only moves when Houdini Live > Rig is on (inside travel limits, sequence stopped). LED and Camera share one polling loop (`_restart_live`).
+- **Send Plans** (`send_plans`): takes in-out and **the selected layer** from the **`project` state** koma publishes to the relay (`relayPublish.ts`: `previewRange` / `currentLayer` (selected) / `captureLayer` / `previzFrameOffset` / `layers`), and for each koma frame puts Houdini at frame `koma + previzFrameOffset`, cooks the LED node, and sends the camera pose (world, m) and the RGB of all pixels (base64) as **a `setPlan` inbox patch** (1 patch per frame, `onConflict: overwrite`) over the relay's **`inbox` control topic**. The result comes back as the `inbox:result` state (`KomaBridge.send_patch` waits by id), and frames rejected for being outside travel limits etc. are shown together at the end (the other frames go in). Interruptible with `hou.InterruptableOperation`; the playbar is restored. **Focus is sent along too (2026-10-18)**: if the camera has the Koma Lens folder (`koma_lens.setup`), the distance to the focus target at that frame (the `koma_focus_target` Null or `koma_focus_mm`) is converted to the normalized value by the lens table and put in `plan.cameraConfigs.focusDistance` (`KomaBridge.camera_focus`, `plan_op(focus=True)`). On the koma side it is `importConfigs`'d as before at Go to Plan / the sequence's capture (**if the focus mode is Target the plan's value is ignored**, so keep it on Normalized or Distance. The camera in AF mode). The camera pose is `worldTransform()`, so even if both `cam_parent` and `cam` have keys the composed value goes in. Checked with a dry run of `plan_op` inside Houdini (pose and focus values 0.26 → 0.63 at F0 / 10 / 20 / 39). Sending via the relay is unverified.
+- koma side: `relay.onControl('inbox')` (`stores/houdini.ts`) → `inbox.applyPatch(patch, name)` (`stores/inbox.ts`; all-or-nothing, same as MCP's `apply_patch`) → `relay.publish('inbox:result', {id, from, …outcome})`. A project not yet saved to a folder is rejected with `the project has no folder yet`. It also appears in the title bar's inbox under the name `relay:<client>:<id>`.
+- **Extension of the `setPlan` op** (`inboxOps.ts`): `plan.camera` accepts the same pose message as `rig:pose` (`position` + `rotation`|`angles`, `frame` world|rig, `unit` m|mm. `src/addsub/poseMessage.ts parseCameraPoseMessage`, the same function as `rig:pose`), stores it as `camera` in world mm, and unless `solveRig: false`, **also solves `rig` (work coordinates) by IK and stores it** (with a travel-limits check. The numbers appear in the Plan panel, and Go / shoot condition look at rig as before). `plan.led` is `{rgb: base64}` (rejected if the pixel count differs from the layout) → written to `led-wall/<hash>.ledwall` and `{file, layoutVersion}` is stored (same file format and location as shot records. It is written at the validation stage, but being content-addressed it does no harm if rejected). `{file}` can also point to an existing record.
+- **`FramePlan.led`** (`plan.ts`): interpolation holds the previous key. The sequence's `led` step does `led.showWallRecord(file)` if the plan has `led` (no gain, same as reproducing a record), otherwise the usual `ensureShown()`. Go to Plan also shows the wall first (`what.led`). An LED row in the Plan panel (hash, Show, ×).
+- Verified (relay 7799 + dev + `koma_bridge` without Houdini): receiving the `project` state, setPlan for 4 frames (camera → rig solved, 4 LED record files, pixels come back with `showWallRecord`), rejections for pixel-count mismatch / outside travel limits / conflict come back in `inbox:result`. **Houdini's GUI (event loop polling, behavior of `needsToCook` / `cookCount`, InterruptableOperation) and the real wall are unverified.**
 
-**Houdini シェルフの 3 つの道具（2026-10-16）** — ユーザーの要望「in〜out の全コマの LED とカメラを現在のレイヤーへ」「Houdini のカメラにリグを同期」「LED は cook に合わせてライブ更新」。
-- **LED Live**（`toggle_led_live`、旧 `toggle_follow` は別名）: playbar ではなく **LED ノードの cook** に追従する。`KomaBridge.follow_live()` が `hou.ui.addEventLoopCallback` で 100 ms ごとに見て、`node.needsToCook()` なら cook し `cookCount()` が変わっていれば `led:frame` を送る（表示されていないノードでも上流のパラメータ変更が壁に出る）。フレーム番号も変化時に送る。hython には event loop が無いので UI 専用。koma 側は従来どおり Houdini Live > LED = Live。
-- **Camera Live**（`toggle_camera_live`）: 同じポーリングでカメラの `worldTransform()` が変わるたびに `rig:pose` を送る（ビューポートでの移動、playbar、パラメータ、どれでも）。カメラは Koma Settings の `camera`、未設定なら選択中の cam オブジェクトを使って保存。koma が動くのは Houdini Live > Rig がオンのときだけ（可動域内・シーケンス停止中）。LED と Camera は 1 本のポーリングを共有（`_restart_live`）。
-- **Send Plans**（`send_plans`）: koma が relay に流す **`project` state**（`relayPublish.ts`: `previewRange` / `currentLayer`（選択中）/ `captureLayer` / `previzFrameOffset` / `layers`）から in〜out と**選択中のレイヤー**を取り、koma コマごとに Houdini を `koma + previzFrameOffset` フレームに置いて LED ノードを cook、カメラ姿勢（world, m）と全粒の RGB（base64）を **`setPlan` の inbox パッチ**（1 コマ 1 パッチ、`onConflict: overwrite`）として relay の **`inbox` control topic** で送る。結果は `inbox:result` state で返り（`KomaBridge.send_patch` が id で待つ）、可動域外などで拒否されたコマは最後にまとめて表示（他のコマは入る）。`hou.InterruptableOperation` で中断可、playbar は元に戻す。**フォーカスも一緒に送る（2026-10-18）**: カメラに Koma Lens フォルダ（`koma_lens.setup`）があれば、そのコマでの焦点目標（`koma_focus_target` の Null か `koma_focus_mm`）までの距離をレンズ表で正規化値に直し、`plan.cameraConfigs.focusDistance` に入れる（`KomaBridge.camera_focus`、`plan_op(focus=True)`）。koma 側は Go to Plan / シーケンスの capture で従来どおり `importConfigs` される（**フォーカスモードが Target だと plan の値は無視される**ので Normalized か Distance にしておく。カメラは AF モード）。カメラの姿勢は `worldTransform()` なので、`cam_parent` と `cam` の両方にキーがあっても合成された値が入る。確認は Houdini 内で `plan_op` の dry run（F0 / 10 / 20 / 39 で姿勢と 0.26 → 0.63 の焦点値）。relay 経由の送出は未確認。
-- koma 側: `relay.onControl('inbox')`（`stores/houdini.ts`）→ `inbox.applyPatch(patch, name)`（`stores/inbox.ts`。MCP の `apply_patch` と同じ all-or-nothing）→ `relay.publish('inbox:result', {id, from, …outcome})`。フォルダ未保存のプロジェクトは `the project has no folder yet` で拒否。タイトルバーの受け箱にも `relay:<client>:<id>` の名前で載る。
-- **`setPlan` op の拡張**（`inboxOps.ts`）: `plan.camera` に `rig:pose` と同じ姿勢メッセージ（`position` + `rotation`|`angles`、`frame` world|rig、`unit` m|mm。`src/addsub/poseMessage.ts parseCameraPoseMessage`、`rig:pose` も同じ関数）を受け、world mm の `camera` として保存し、`solveRig: false` でなければ IK で **`rig`（work 座標）も解いて保存**（可動域チェック付き。Plan パネルに数字が出て、Go / shoot condition は従来どおり rig を見る）。`plan.led` は `{rgb: base64}`（粒数が配置と違えば拒否）→ `led-wall/<hash>.ledwall` に書いて `{file, layoutVersion}` を保存（ショットの記録と同じファイル形式・置き場。検査段階で書くが content-addressed なので拒否されても害は無い）。`{file}` で既存の記録も指せる。
-- **`FramePlan.led`**（`plan.ts`）: 補間では前のキーを hold。シーケンスの `led` ステップは plan に `led` があれば `led.showWallRecord(file)`（gain 無し、記録の再現と同じ）、無ければ従来の `ensureShown()`。Go to Plan も最初に壁を出す（`what.led`）。Plan パネルに LED 行（ハッシュ・Show・×）。
-- 確認済（relay 7799 + dev + `koma_bridge` を Houdini 無しで）: `project` state の受信、4 コマの setPlan（camera → rig 解決、LED 記録 4 ファイル、`showWallRecord` で画素が戻る）、粒数違い・可動域外・conflict の拒否が `inbox:result` で返る。**Houdini の GUI（event loop のポーリング、`needsToCook` / `cookCount` の挙動、InterruptableOperation）と実機の壁は未確認。**
+### Test data: importing the 2021 VICE shoot (Dragonframe)
+- `scripts/import-dragonframe.mjs <dgn-root> <dest> --name …` converts a Dragonframe `.dgn` into a koma project (a named layer per take, frames start at 0. Frames dropped from the EDL go into `_trash` with "the frame they were shot at". Metadata from EXIF + take.xml, camera clock corrected by FIRST FRAME in meta.txt. jpg is shrunk to 3000px, lv is 1920px, RAW is not copied, name only).
+- Generated: `~/Dropbox/Works/2024/10_addsub/capture/vice-tests-2021` ("VICE tests 2021", 14 takes = 440 frames + 145 discarded, 1.2 GB). Presets "All takes" / "Main only".
+- `scripts/import-sequence.mjs <dir> <project> --name …` adds an image sequence as a layer (`Previz (shapes)` = the 840 images of `prj/render/2024_10_addsub_shapes.viewport_preview1_cache`, already imported).
+- The exhibit targets only the layers of **a preset named "Exhibit"** if one exists (to exclude reference layers such as previz). In vice-tests-2021, "Exhibit" = the 14 shot-take layers (previz excluded).
+- Added `exhibit.html?opfs=<name>&seed=<url>` for checking the exhibit page (without a folder picker, it pours project.json and lv from the URL into OPFS and reads them). In dev, the real folder is served through the `public/_dev-*` symlinks (gitignored).
 
-### テストデータ: 2021 年の VICE 撮影（Dragonframe）の取り込み
-- `scripts/import-dragonframe.mjs <dgn-root> <dest> --name …` で Dragonframe の `.dgn` を koma プロジェクトに変換（テイクごとに名前付きレイヤー、フレーム 0 始まり。EDL から外れたコマは `_trash` に「撮影されたフレーム」つきで入る。EXIF + take.xml のメタデータ、meta.txt の FIRST FRAME でカメラ時計を補正。jpg は 3000px に縮小、lv は 1920px、RAW はコピーせず名前だけ）。
-- 生成済み: `~/Dropbox/Works/2024/10_addsub/capture/vice-tests-2021`（"VICE tests 2021"、14 テイク = 440 コマ + 破棄 145、1.2 GB）。プリセット "All takes" / "Main only"。
-- `scripts/import-sequence.mjs <dir> <project> --name …` で画像連番をレイヤーとして追加（`Previz (shapes)` = `prj/render/2024_10_addsub_shapes.viewport_preview1_cache` の 840 枚を取り込み済み）。
-- 展示は **"Exhibit" という名前のプリセット**があればそのレイヤーだけを対象にする（previz 等の参照レイヤーを外すため）。vice-tests-2021 では "Exhibit" = 撮影テイク 14 レイヤー（previz 除外）。
-- 展示ページの確認用に `exhibit.html?opfs=<name>&seed=<url>` を追加（フォルダピッカー無しで、URL から project.json と lv を OPFS に流し込んで読む）。dev では `public/_dev-*` のシンボリックリンク（gitignore 済み）で実フォルダを配信。
+### Removed the tracker and DMX from `yarn aux` (2026-10-01)
+- `dev_modules/aux-manager` is now **only the ptpcamera kill and the OSC bridge (WebSocket 8080 ↔ UDP in 5200 / out 5201)** (on 2026-10-23 the MCP tools bridge and the Ink screen were added, and `yarn dev` starts aux along with it. CLAUDE.md "aux and `yarn dev`"). The Vive Tracker (launching libsurvive's `survive-cli`, parsing POSE, smoothing, outlier gate, recalibration) and DMX (Art-Net, `/dmx<N>`) were deleted, as were `yarn recal` / `yarn raw` and the dependencies (`dmx-ts` / `artnet` / `fps`). The CLAUDE.md section "Acquiring the aux tracker (libsurvive)" is a record of `main` and does not apply to this branch's `yarn aux`.
+- What was kept: `dev_modules/libsurvive/` (prebuilt binaries), and on the koma side `stores/tracker.ts` / `auxDevices.ts` / `dmx.ts` / `DmxControl.vue` (the tracker is always disabled; the DMX sliders and blackout just emit `/dmx<N>` over OSC and reach nothing). OSC `/shoot` works as before.
 
-### `yarn aux` からトラッカーと DMX を撤去（2026-10-01）
-- `dev_modules/aux-manager` は **ptpcamera の kill と OSC ブリッジ（WebSocket 8080 ↔ UDP in 5200 / out 5201）だけ**になった（2026-10-23 に MCP の tools bridge と Ink の画面が加わり、`yarn dev` が aux ごと立ち上げる。CLAUDE.md「aux と `yarn dev`」）。Vive Tracker（libsurvive の `survive-cli` 起動・POSE のパース・smoothing・outlier gate・再校正）と DMX（Art-Net、`/dmx<N>`）は削除、`yarn recal` / `yarn raw` と依存（`dmx-ts` / `artnet` / `fps`）も削除。CLAUDE.md の「aux トラッカー取得（libsurvive）」の節は `main` の記録で、このブランチの `yarn aux` には当てはまらない。
-- 残したもの: `dev_modules/libsurvive/`（ビルド済みバイナリ）、koma 側の `stores/tracker.ts` / `auxDevices.ts` / `dmx.ts` / `DmxControl.vue`（トラッカーは常に無効、DMX のスライダーと blackout は `/dmx<N>` を OSC で出すだけでどこにも届かない）。OSC の `/shoot` は従来どおり効く。
+### Trying things locally (checks without hardware)
+- `yarn test` (parse, IK, LED map).
+- Flash FluidNC onto an ESP32 dev board and write `name: BoxRig` in config.yaml, and identification, auto-reconnect, jog sending and waiting for Idle can be checked even without motors. With `name: AST200` it is the mill side.
+- Flash `dev_modules/ws-fanout/firmware` onto the same board (some NodeMCU units need BOOT held down), and it gets through INFO / SHOW ACK even with no LEDs connected.
 
-### 手元で試す（ハード無しの確認）
-- `yarn test`（parse・IK・LED map）。
-- ESP32 dev board に FluidNC を焼き、config.yaml に `name: BoxRig` を書けば、モーター無しでも識別・自動再接続・ジョグ送信・Idle 待ちを確認できる。`name: AST200` にすればフライス盤側。
-- 同じ板に `dev_modules/ws-fanout/firmware` を焼けば（NodeMCU は BOOT 長押し個体あり）、LED 未接続でも INFO / SHOW ACK まで通る。
-
-### 未実装（仕様にあるもの）
-- §8.1 AE リアルタイムプレビュー、§9 館外へのキャスト（館内は koma-relay の WebRTC で済む）、§12 校正ウィザード、§13.2 Houdini とのリアルタイム通信、§14 レイヤー種別と保存フォルダ、§15 の 3D 区画（今は座標の数値表示）と `_lv` キャッシュ、relay の launchd / キオスク起動手順、脱調検知。
+### Not implemented (things in the spec)
+- §8.1 AE real-time preview, §9 casting outside the museum (inside the museum, koma-relay's WebRTC suffices), §12 calibration wizard, §13.2 real-time communication with Houdini, §14 layer kinds and storage folders, §15's 3D pane (currently a numeric display of coordinates) and the `_lv` cache, the relay's launchd / kiosk startup procedure, lost-step detection.
