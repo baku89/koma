@@ -76,14 +76,15 @@ export const LED_FACES = ['L', 'B', 'R', 'F'] as const
 export type LedFace = (typeof LED_FACES)[number]
 
 //------------------------------------------------------------------------------
-// Box Rig travel, machine coordinates: X runs −550…+550 mm about the machine
-// origin (centre of the frame), Z −550…+605 (it homes at +605; +550 until
-// 2026-11-29), Y 0…−950 homed at the top and travelling negative (−900 until
-// 2026-10-02).
+// Box Rig travel, machine coordinates = the soft limits of the board's
+// config.yaml (mpos_mm − max_travel_mm … mpos_mm, every axis homes positive):
+// X −600…+500 (kept to −550 here), Y −950…0, Z −495…+605. Until 2026-11-29
+// this said X/Z ±550, so the homed Z (605) was out of range and koma allowed
+// X targets the board refuses.
 export const RIG_LIMITS = {
-	x: [-550, 550],
+	x: [-550, 500],
 	y: [-950, 0],
-	z: [-550, 605],
+	z: [-495, 605],
 } as const satisfies Record<'x' | 'y' | 'z', readonly [number, number]>
 
 /**

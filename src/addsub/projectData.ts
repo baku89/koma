@@ -335,8 +335,10 @@ export function migrateAddsubData(
 	if (
 		same(a.rigLimits, {x: [0, 1200], y: [-900, 0], z: [0, 1200]}) ||
 		same(a.rigLimits, {x: [-550, 550], y: [-900, 0], z: [-550, 550]}) ||
-		// 2026-11-29: Z homes at +605, so its travel ends there, not at +550.
-		same(a.rigLimits, {x: [-550, 550], y: [-950, 0], z: [-550, 550]})
+		// 2026-11-29: matched to the board's soft limits (X ends at +500, Z
+		// runs −495…+605).
+		same(a.rigLimits, {x: [-550, 550], y: [-950, 0], z: [-550, 550]}) ||
+		same(a.rigLimits, {x: [-550, 550], y: [-950, 0], z: [-550, 605]})
 	) {
 		a.rigLimits = {x: [...RIG_LIMITS.x], y: [...RIG_LIMITS.y], z: [...RIG_LIMITS.z]}
 	}
