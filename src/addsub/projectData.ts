@@ -334,7 +334,9 @@ export function migrateAddsubData(
 	// 2026-10-02: Y reaches −950, not −900. Same rule.
 	if (
 		same(a.rigLimits, {x: [0, 1200], y: [-900, 0], z: [0, 1200]}) ||
-		same(a.rigLimits, {x: [-550, 550], y: [-900, 0], z: [-550, 550]})
+		same(a.rigLimits, {x: [-550, 550], y: [-900, 0], z: [-550, 550]}) ||
+		// 2026-11-29: Z homes at +605, so its travel ends there, not at +550.
+		same(a.rigLimits, {x: [-550, 550], y: [-950, 0], z: [-550, 550]})
 	) {
 		a.rigLimits = {x: [...RIG_LIMITS.x], y: [...RIG_LIMITS.y], z: [...RIG_LIMITS.z]}
 	}

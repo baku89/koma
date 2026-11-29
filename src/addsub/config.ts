@@ -76,13 +76,14 @@ export const LED_FACES = ['L', 'B', 'R', 'F'] as const
 export type LedFace = (typeof LED_FACES)[number]
 
 //------------------------------------------------------------------------------
-// Box Rig travel, machine coordinates: X and Z run −550…+550 mm about the
-// machine origin (centre of the frame), Y 0…−950 homed at the top and
-// travelling negative (−900 until 2026-10-02).
+// Box Rig travel, machine coordinates: X runs −550…+550 mm about the machine
+// origin (centre of the frame), Z −550…+605 (it homes at +605; +550 until
+// 2026-11-29), Y 0…−950 homed at the top and travelling negative (−900 until
+// 2026-10-02).
 export const RIG_LIMITS = {
 	x: [-550, 550],
 	y: [-950, 0],
-	z: [-550, 550],
+	z: [-550, 605],
 } as const satisfies Record<'x' | 'y' | 'z', readonly [number, number]>
 
 /**
