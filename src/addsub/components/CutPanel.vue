@@ -321,7 +321,7 @@ function pickWithInput(): Promise<File[]> {
 	color var(--tq-color-text-mute)
 
 	&.todo
-		color #e0801a
+		color var(--tq-color-warning)
 
 .name
 	overflow hidden

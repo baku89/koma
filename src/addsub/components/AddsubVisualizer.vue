@@ -23,7 +23,7 @@ import {
 	Renderer,
 	Scene,
 } from 'troisjs'
-import {InputRadio, useTweeq} from 'tweeq'
+import {InputButton, InputRadio, useTweeq} from 'tweeq'
 import {computed, onMounted, onUnmounted, ref, shallowRef, watch} from 'vue'
 
 import {useProjectStore} from '@/stores/project'
@@ -1064,7 +1064,14 @@ const fmt = (v: number | undefined, d = 1) => (v === undefined ? '—' : v.toFix
 			<div v-if="toolpathTarget" class="block">
 				<div class="head">
 					<span class="name">Cut #{{ toolpathTarget.frame }}</span>
-					<button class="focus" title="Look at the cut" @click="focusToolpath">focus</button>
+					<InputButton
+						class="focus"
+						ghost
+						narrow
+						icon="mdi:image-filter-center-focus"
+						tooltip="Look at the cut"
+						@click="focusToolpath"
+					/>
 				</div>
 				<div v-if="toolpathData" class="seq">
 					{{ toolpathData.lineCount }} lines
@@ -1279,17 +1286,6 @@ const fmt = (v: number | undefined, d = 1) => (v === undefined ? '—' : v.toFix
 // The info panel ignores pointer events; the focus button opts back in.
 .focus
 	pointer-events auto
-	font inherit
-	font-size 0.85em
-	color var(--tq-color-accent)
-	background none
-	border 1px solid currentColor
-	border-radius var(--tq-radius-input)
-	padding 0 0.5em
-	cursor pointer
-
-	&:hover
-		background unquote('color-mix(in srgb, var(--tq-color-accent) 20%, transparent)')
 
 .axes
 	display grid

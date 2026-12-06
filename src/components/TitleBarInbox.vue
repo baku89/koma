@@ -106,7 +106,7 @@ function summary(e: (typeof inbox.entries)[number]) {
 	cursor pointer
 
 	&.error :deep(.TqIconIndicator)
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 .menu
 	width 19rem
@@ -135,7 +135,7 @@ function summary(e: (typeof inbox.entries)[number]) {
 	white-space nowrap
 
 	&.error
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 		opacity 1
 
 .entry
@@ -148,5 +148,5 @@ function summary(e: (typeof inbox.entries)[number]) {
 	overflow-wrap anywhere
 
 	&.error
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 </style>

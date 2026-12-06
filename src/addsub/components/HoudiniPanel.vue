@@ -115,5 +115,5 @@ const poseText = computed(() => {
 
 .error-text
 	font-size 0.85em
-	color var(--tq-color-error, #e5484d)
+	color var(--tq-color-error)
 </style>

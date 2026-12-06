@@ -40,9 +40,11 @@ function setColor(index: number, color: string) {
 <template>
 	<Tq.ParameterGroup name="dmxControl" label="DMX Control">
 		<template #headingRight>
-			<button class="show-all-button" @click="showAll = !showAll">
-				{{ showAll ? 'Collapse' : 'Show All' }}
-			</button>
+			<Tq.InputButton
+				subtle
+				:label="showAll ? 'Collapse' : 'Show All'"
+				@click="showAll = !showAll"
+			/>
 		</template>
 		<template v-for="(v, i) in dmx.values">
 			<Tq.Parameter
@@ -78,16 +80,6 @@ function setColor(index: number, color: string) {
 
 <style lang="stylus" scoped>
 @import '../../dev_modules/tweeq/src/common.styl'
-
-.show-all-button
-	background var(--tq-color-input)
-	height var(--tq-input-height)
-	padding 0 1em
-	border-radius 9999px
-	hover-transition(background)
-
-	&:hover
-		background var(--tq-color-input-hover)
 
 .visibility
 	width var(--tq-icon-size)

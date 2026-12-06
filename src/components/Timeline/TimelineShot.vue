@@ -537,8 +537,8 @@ function printShotInfo(shot: Shot, rigInfo = '') {
 	height 14px
 	border-radius 50%
 	font-size 10px
-	color #fff
-	background #e0801a
+	color var(--tq-color-on-warning)
+	background var(--tq-color-warning)
 	pointer-events auto
 
 	&.done

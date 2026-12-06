@@ -75,7 +75,7 @@ const stateColor = computed(() => {
 		case 'Home':
 			return 'var(--tq-color-accent)'
 		case 'Alarm':
-			return 'var(--tq-color-error, #e5484d)'
+			return 'var(--tq-color-error)'
 		case 'Hold':
 		case 'Door':
 			return 'orange'
@@ -934,7 +934,7 @@ const outputs = computed(() =>
 
 .held-text
 	font-size 0.85em
-	color orange
+	color var(--tq-color-warning)
 
 .error
 	display flex
@@ -946,7 +946,7 @@ const outputs = computed(() =>
 	contain inline-size
 
 	&.alarm
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 .error-text
 	flex 1 1 0
@@ -966,7 +966,7 @@ const outputs = computed(() =>
 
 .cell
 	--jog-button calc(var(--tq-icon-size) + 2px)
-	--limit-color #f2c200
+	--limit-color var(--tq-color-warning)
 	display flex
 	flex-direction column
 	gap var(--tq-gap-group)
@@ -1046,7 +1046,7 @@ const outputs = computed(() =>
 	display flex
 
 .pins
-	--limit-color #f2c200
+	--limit-color var(--tq-color-warning)
 	display flex
 	flex-wrap wrap
 	gap 0 var(--tq-gap-section)

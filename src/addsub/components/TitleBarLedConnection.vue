@@ -115,10 +115,10 @@ const stateClass = computed(() => {
 	cursor pointer
 
 	&.alarm :deep(.TqIconIndicator)
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 	&.busy :deep(.TqIconIndicator)
-		color orange
+		color var(--tq-color-warning)
 
 .menu
 	// As wide as the widest row of buttons; the text rows wrap inside that.
@@ -145,12 +145,12 @@ const stateClass = computed(() => {
 	opacity 0.7
 
 	&.alarm
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 		opacity 1
 
 .alarm-row
 	font-size 0.85em
-	color var(--tq-color-error, #e5484d)
+	color var(--tq-color-error)
 
 // Text rows take the menu's width instead of setting it.
 .alarm-row, .mode

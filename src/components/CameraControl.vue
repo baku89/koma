@@ -180,9 +180,11 @@ function setConfigColor(name: ConfigName, value: string) {
 <template>
 	<Tq.ParameterGroup name="cameraControl" label="Camera Control">
 		<template v-if="hasWritableConfig" #headingRight>
-			<button class="show-all-button" @click="showAll = !showAll">
-				{{ showAll ? 'Collapse' : 'Show All' }}
-			</button>
+			<Tq.InputButton
+				subtle
+				:label="showAll ? 'Collapse' : 'Show All'"
+				@click="showAll = !showAll"
+			/>
 		</template>
 
 		<template v-if="hasWritableConfig">
@@ -239,16 +241,6 @@ function setConfigColor(name: ConfigName, value: string) {
 
 <style lang="stylus" scoped>
 @import '../../dev_modules/tweeq/src/common.styl'
-
-.show-all-button
-	background var(--tq-color-input)
-	height var(--tq-input-height)
-	padding 0 1em
-	border-radius 9999px
-	hover-transition(background)
-
-	&:hover
-		background var(--tq-color-input-hover)
 
 // Span both columns but nudge in a notch so it reads as nested under the group
 // without picking up the full (60px-min) label-column indent.

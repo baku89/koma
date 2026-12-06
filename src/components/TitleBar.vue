@@ -277,7 +277,7 @@ const saveStatus = computed(() => {
 
 .save-error
 	margin-left var(--tq-gap-control, 4px)
-	color var(--tq-color-error, #e5484d)
+	color var(--tq-color-error)
 	font-weight bold
 
 .project-name

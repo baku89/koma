@@ -117,9 +117,11 @@ function setParkFromRig() {
 <template>
 	<Tq.ParameterGroup name="addsub.sequence" label="Shot Sequence" icon="mdi:play-box-multiple">
 		<template #headingRight>
-			<button class="toggle" @click="showSettings = !showSettings">
-				{{ showSettings ? 'Hide Settings' : 'Settings' }}
-			</button>
+			<Tq.InputButton
+				subtle
+				:label="showSettings ? 'Hide Settings' : 'Settings'"
+				@click="showSettings = !showSettings"
+			/>
 		</template>
 
 		<Tq.Parameter label="Status" icon="mdi:information-outline">
@@ -353,23 +355,14 @@ function setParkFromRig() {
 </template>
 
 <style lang="stylus" scoped>
-.toggle
-	background var(--tq-color-input)
-	height var(--tq-input-height)
-	padding 0 1em
-	border-radius 9999px
-
-	&:hover
-		background var(--tq-color-input-hover)
-
 .status
 	font-size 0.9em
 
 	&.error
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 	&.stopped
-		color orange
+		color var(--tq-color-warning)
 
 .mute
 	color var(--tq-color-text-mute)

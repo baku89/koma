@@ -170,10 +170,10 @@ const stateClass = computed(() => {
 	cursor pointer
 
 	&.alarm :deep(.TqIconIndicator)
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 	&.hold :deep(.TqIconIndicator)
-		color orange
+		color var(--tq-color-warning)
 
 .menu
 	width 17rem
@@ -206,17 +206,17 @@ const stateClass = computed(() => {
 	color var(--tq-color-text-mute)
 
 	&.alarm
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 	&.busy
 		color var(--tq-color-accent)
 
 	&.hold
-		color orange
+		color var(--tq-color-warning)
 
 .alarm-row
 	font-size 0.85em
-	color var(--tq-color-error, #e5484d)
+	color var(--tq-color-error)
 
 .error-row
 	font-size 0.85em
@@ -224,5 +224,5 @@ const stateClass = computed(() => {
 
 .held-row
 	font-size 0.85em
-	color orange
+	color var(--tq-color-warning)
 </style>

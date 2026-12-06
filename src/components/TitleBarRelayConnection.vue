@@ -192,7 +192,7 @@ watch(
 	cursor pointer
 
 	&.error :deep(.TqIconIndicator)
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 
 .menu
 	width 17rem
@@ -221,7 +221,7 @@ watch(
 	opacity 0.7
 
 	&.error
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 		opacity 1
 
 .jog
@@ -268,5 +268,5 @@ watch(
 		margin 0
 
 	.error
-		color var(--tq-color-error, #e5484d)
+		color var(--tq-color-error)
 </style>

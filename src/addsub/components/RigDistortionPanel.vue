@@ -315,7 +315,7 @@ function clearAll() {
 		color var(--tq-color-text-mute)
 
 	&.stale
-		color orange
+		color var(--tq-color-warning)
 
 .stale-note
 	font-size 0.9em
