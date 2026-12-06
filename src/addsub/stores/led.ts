@@ -230,9 +230,12 @@ export const useLedStore = defineStore('addsub:led', () => {
 	function checkLineCounts(deviceInfo: DeviceInfo) {
 		const expected = layout.lineCounts
 		const actual = deviceInfo.lines.map(l => l.count)
-		const mismatch = expected.some((n, i) => actual[i] !== n)
-		if (mismatch) {
-			lastError.value = `Line counts differ: firmware ${actual.join('/')} vs layout ${expected.join('/')}`
+		// The firmware allocates a fixed length per line (420); lines that are
+		// physically shorter just leave their tail unused. Only a line the
+		// firmware can't hold (shorter or missing) loses pixels.
+		const short = expected.some((n, i) => (actual[i] ?? 0) < n)
+		if (short) {
+			lastError.value = `Firmware lines too short: firmware ${actual.join('/')} vs layout ${expected.join('/')}`
 		}
 	}
 
