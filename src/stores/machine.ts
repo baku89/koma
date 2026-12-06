@@ -13,7 +13,7 @@
  */
 
 import {defineStore} from 'pinia'
-import {useTweeq} from 'tweeq'
+import {type LogLine, useTweeq} from 'tweeq'
 import {computed, readonly, ref, shallowRef, watch} from 'vue'
 
 import {
@@ -316,6 +316,16 @@ export function defineMachineStore(def: MachineDefinition) {
 		const alarm = ref<{code: number; message: string} | null>(null)
 		const lastError = ref<string | null>(null)
 		const log = ref<{dir: 'rx' | 'tx' | 'sys'; text: string; t: number}[]>([])
+		/** The log as lines for Tq.LogView: what was sent is strong, koma's own notes accent. */
+		const logLines = computed<LogLine[]>(() =>
+			log.value.map(e =>
+				e.dir === 'tx'
+					? {text: e.text, prefix: '› ', tone: 'strong'}
+					: e.dir === 'sys'
+						? {text: e.text, prefix: '• ', tone: 'accent'}
+						: {text: e.text}
+			)
+		)
 		const busy = ref(false)
 		const streamProgress = ref<{index: number; total: number} | null>(null)
 		/**
@@ -903,6 +913,7 @@ export function defineMachineStore(def: MachineDefinition) {
 			alarm: readonly(alarm),
 			lastError,
 			log: readonly(log),
+			logLines,
 			busy: readonly(busy),
 			streamProgress: readonly(streamProgress),
 			override: readonly(override),

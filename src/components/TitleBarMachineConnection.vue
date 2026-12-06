@@ -7,7 +7,7 @@
  * focus trick so the drag region doesn't swallow the click).
  */
 import * as Tq from 'tweeq'
-import {computed, nextTick, ref, watch} from 'vue'
+import {computed} from 'vue'
 
 import type {MachineStore} from '@/stores/machine'
 
@@ -16,20 +16,6 @@ const props = defineProps<{
 }>()
 
 const icon = computed(() => props.machine.def.icon)
-
-const logEl = ref<HTMLPreElement | null>(null)
-
-const logText = computed(() =>
-	props.machine.log
-		.slice(-200)
-		.map(e => (e.dir === 'tx' ? '› ' : e.dir === 'sys' ? '• ' : '') + e.text)
-		.join('\n')
-)
-
-watch(logText, async () => {
-	await nextTick()
-	if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
-})
 
 const tooltip = computed(() => {
 	const m = props.machine
@@ -128,21 +114,11 @@ const errorText = computed(() => {
 				@click="machine.home()"
 			/>
 		</Tq.InputGroup>
-		<pre ref="logEl">{{ logText }}</pre>
+		<Tq.LogView :lines="machine.logLines" :tail="200" max-height="20lh" copyable />
 	</Tq.TitleBarStatus>
 </template>
 
 <style lang="stylus" scoped>
-pre
-	white-space pre-wrap
-	overflow-wrap anywhere
-	margin 0
-	max-height 20lh
-	overflow-y auto
-	font-size 0.85em
-	user-select text
-	cursor text
-
 .error-row
 	font-size 0.85em
 	color var(--tq-color-text-mute)

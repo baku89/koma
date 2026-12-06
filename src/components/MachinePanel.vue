@@ -294,24 +294,6 @@ async function sendConsole() {
 	await props.machine.send(out).catch(() => {})
 }
 
-const recentLog = computed(() => props.machine.log.slice(-12))
-
-/** The whole log (not just the visible tail) as text, for the clipboard. */
-function formatLog() {
-	return props.machine.log
-		.map(e => (e.dir === 'tx' ? '› ' : e.dir === 'sys' ? '• ' : '') + e.text)
-		.join('\n')
-}
-
-async function copyLog() {
-	try {
-		await navigator.clipboard.writeText(formatLog())
-	} catch (e) {
-		// eslint-disable-next-line no-console
-		console.error('[MachinePanel] Could not copy the log', e)
-	}
-}
-
 async function setWorkValue(axis: Axis) {
 	const current = props.machine.wpos[axis] ?? 0
 	const result = await Tq.modal.prompt(
@@ -561,15 +543,6 @@ const outputs = computed(() =>
 						@click="sendConsole"
 					/>
 					<Tq.InputButton
-						v-if="showLog"
-						icon="mdi:content-copy"
-						subtle
-						narrow
-						tooltip="Copy log"
-						:disabled="machine.log.length === 0"
-						@click="copyLog"
-					/>
-					<Tq.InputButton
 						:icon="showLog ? 'mdi:chevron-up' : 'mdi:chevron-down'"
 						subtle
 						narrow
@@ -579,15 +552,7 @@ const outputs = computed(() =>
 				</div>
 			</Tq.Parameter>
 			<li v-if="showLog" class="log">
-				<div
-					v-for="(entry, i) in recentLog"
-					:key="i"
-					class="log-line"
-					:class="entry.dir"
-				>
-					{{ entry.dir === 'tx' ? '› ' : entry.dir === 'sys' ? '• ' : ''
-					}}{{ entry.text }}
-				</div>
+				<Tq.LogView :lines="machine.logLines" :tail="12" copyable />
 			</li>
 		</template>
 		<Tq.Parameter
@@ -1090,25 +1055,6 @@ const outputs = computed(() =>
 .log
 	grid-column 1 / 3
 	list-style none
-	font-family var(--tq-font-code, monospace)
-	font-size 0.75em
-	line-height 1.4
-	color var(--tq-color-text-mute)
-	max-height 12em
-	overflow auto
-	user-select text
-	cursor text
-	padding var(--tq-gap-group) 0 var(--tq-gap-group) var(--tq-gap-section)
-	background var(--tq-color-input)
-	border-radius var(--tq-radius-input)
+	padding-left var(--tq-gap-section)
 
-.log-line
-	white-space pre-wrap
-	word-break break-all
-
-	&.tx
-		color var(--tq-color-text)
-
-	&.sys
-		color var(--tq-color-accent)
 </style>
