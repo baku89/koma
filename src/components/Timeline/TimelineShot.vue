@@ -18,6 +18,7 @@ import {isVideoFilename, useVideoImportStore} from '@/stores/videoImport'
 import {useViewportStore} from '@/stores/viewport'
 import {holdEnd, resolveAssetUrl, shotsAtOrAfter, toTime} from '@/utils'
 import type {Axis} from '@/utils/fluidnc'
+import {ask, notify, notifyError} from '@/utils/notify'
 
 interface Props {
 	frame: number
@@ -90,7 +91,7 @@ async function onDrop(e: DragEvent) {
 	// cell on (stores/videoImport.ts). Several clips follow one another.
 	const videos = all.filter(f => isVideoFilename(f.name)).sort(byName)
 	if (files.length === 0 && videos.length === 0) {
-		alert('Drop G-code files (.nc, .gcode, .ngc, .tap) or a video (.mov, .mp4, …)')
+		notify('Drop G-code files (.nc, .gcode, .ngc, .tap) or a video (.mov, .mp4, …)')
 		return
 	}
 	try {
@@ -102,7 +103,7 @@ async function onDrop(e: DragEvent) {
 			at += await videoImport.importVideo(video, at, props.layer)
 		}
 	} catch (err) {
-		alert(err instanceof Error ? err.message : String(err))
+		notifyError(err)
 	}
 }
 
@@ -131,19 +132,17 @@ const selected = computed(() => viewport.isFrameSelected(props.frame, props.laye
 // frame later; other layers and anything keyed by frame stay. Moving shots
 // means renaming their files on the next save (a copy on a folder project),
 // so ask first when anything would move.
-function insertEmptyFrame(frame: number) {
+async function insertEmptyFrame(frame: number) {
 	const layer = props.layer
 	const moving = shotsAtOrAfter(project.komas, frame, layer)
 	if (moving > 0) {
 		const name = project.layer(layer).name
 		const what = moving === 1 ? '1 shot' : `${moving} shots`
-		if (
-			!confirm(
-				`Insert a frame on "${name}" at #${frame}?\n\n${what} from here on move one frame later on this layer (their files are renamed on the next save).`
-			)
-		) {
-			return
-		}
+		const ok = await ask(
+			`${what} from here on move one frame later on this layer (their files are renamed on the next save).`,
+			{title: `Insert a frame on "${name}" at #${frame}?`, confirmLabel: 'Insert'}
+		)
+		if (!ok) return
 	}
 	project.insertFrames(frame, layer)
 }
@@ -277,7 +276,7 @@ async function moveRigToShot(axes?: Axis[]) {
 	try {
 		await sequence.recallRig(props.frame, props.layer, axes)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 

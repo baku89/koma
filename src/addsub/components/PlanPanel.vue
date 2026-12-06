@@ -20,6 +20,7 @@ import {useCameraStore} from '@/stores/camera'
 import {useProjectStore} from '@/stores/project'
 import {useViewportStore} from '@/stores/viewport'
 import {AXES, type AxesPosition,type Axis} from '@/utils/fluidnc'
+import {notifyError} from '@/utils/notify'
 
 import {workAxesToCameraPose} from '../kinematics'
 import {FOCUS_MM_RANGE, lensAtFocus} from '../lens'
@@ -240,7 +241,7 @@ async function run(fn: () => Promise<unknown>) {
 	try {
 		await fn()
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 

@@ -8,6 +8,7 @@ import {useTweeq} from 'tweeq'
 import {computed} from 'vue'
 
 import {useProjectStore} from '@/stores/project'
+import {ask, notifyError} from '@/utils/notify'
 
 import {DISTORTION_DIRECTIONS, type RigAxes} from '../rigDistortion'
 import {useRigStore} from '../stores/machines'
@@ -72,7 +73,7 @@ async function go(id: string) {
 	try {
 		await distortion.goTo(id)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -80,12 +81,17 @@ function record(id: string) {
 	try {
 		distortion.record(id)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
-function clearAll() {
-	if (confirm('Forget all recorded distortion points?')) distortion.clear()
+async function clearAll() {
+	const ok = await ask('Every recorded point is forgotten.', {
+		title: 'Forget all distortion points?',
+		confirmLabel: 'Forget',
+		destructive: true,
+	})
+	if (ok) distortion.clear()
 }
 </script>
 

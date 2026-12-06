@@ -12,6 +12,7 @@ import {useProjectStore} from '@/stores/project'
 import {useTimerStore} from '@/stores/timer'
 import {useViewportStore} from '@/stores/viewport'
 import {toTime} from '@/utils'
+import {notifyError} from '@/utils/notify'
 
 import TitleBarCameraConnection from './TitleBarCameraConnection.vue'
 import TitleBarInbox from './TitleBarInbox.vue'
@@ -83,7 +84,7 @@ async function onCutClick() {
 	try {
 		await sequence.cutFrame()
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 

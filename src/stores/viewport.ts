@@ -18,6 +18,7 @@ import {
 	shotsAtOrAfter,
 } from '@/utils'
 import {scrub, seekAndPlay} from '@/utils'
+import {ask} from '@/utils/notify'
 
 import {type Shot, useProjectStore} from './project'
 import {useSelectionStore} from './selection'
@@ -30,7 +31,8 @@ export const useViewportStore = defineStore('viewport', () => {
 	const liveToggle = ref(false)
 	const enableOnionskin = ref(true)
 	const enableHiRes = ref(false)
-	const config = useTweeq().config.group('viewport')
+	const Tq = useTweeq()
+	const config = Tq.config.group('viewport')
 	const appSelection = useSelectionStore()
 
 	const howl = computed(() => {
@@ -166,7 +168,7 @@ export const useViewportStore = defineStore('viewport', () => {
 	// files on the next save (a byte copy of jpg + lv + raw on a folder project,
 	// and the kind of edit that wrecked a project on 2026-10-16) — so ask first
 	// whenever something would move. Deleting at the end of a layer is free.
-	function deleteShot() {
+	async function deleteShot() {
 		const r = framesToEdit()
 		if (!r) return
 		const [from, last] = r
@@ -182,13 +184,11 @@ export const useViewportStore = defineStore('viewport', () => {
 			const name = project.layer(layer).name
 			const where = from === to ? `#${from}` : `#${from}–${to}`
 			const what = moving === 1 ? '1 shot' : `${moving} shots`
-			if (
-				!confirm(
-					`Delete ${where} on "${name}"?\n\n${what} after it move earlier on this layer (their files are renamed on the next save). Use Cut (⌘X) to blank the cells without moving anything.`
-				)
-			) {
-				return
-			}
+			const ok = await ask(
+				`${what} after it move earlier on this layer (their files are renamed on the next save). Use Cut (⌘X) to blank the cells without moving anything.`,
+				{title: `Delete ${where} on "${name}"?`, confirmLabel: 'Delete', destructive: true}
+			)
+			if (!ok) return
 		}
 		project.deleteFrames(from, layer, to - from + 1)
 		setCurrentFrame(from)
@@ -225,23 +225,26 @@ export const useViewportStore = defineStore('viewport', () => {
 		const origin = project.shotOrigin(frame, layer)
 		if (!origin) return
 		const current = holdEnd(project.komas, origin.frame, layer) - origin.frame + 1
-		setHoldTo(origin.frame, layer, current + delta)
+		void setHoldTo(origin.frame, layer, current + delta)
 	}
 
-	function promptHold() {
+	async function promptHold() {
 		const frame = currentFrame.value
 		const layer = currentLayer.value
 		const origin = project.shotOrigin(frame, layer)
 		if (!origin) return
 		const current = holdEnd(project.komas, origin.frame, layer) - origin.frame + 1
-		const answer = prompt(`Hold #${origin.frame} for how many frames?`, String(current))
-		if (answer === null) return
-		const hold = Number(answer)
+		const result = await Tq.modal.prompt(
+			{frames: current},
+			{frames: {type: 'number', min: 1, step: 1}},
+			{title: `Hold #${origin.frame}`}
+		)
+		const hold = Math.floor(result?.frames ?? current)
 		if (!Number.isFinite(hold) || hold < 1) return
-		setHoldTo(origin.frame, layer, Math.floor(hold))
+		await setHoldTo(origin.frame, layer, hold)
 	}
 
-	function setHoldTo(originFrame: number, layer: number, hold: number) {
+	async function setHoldTo(originFrame: number, layer: number, hold: number) {
 		const current = holdEnd(project.komas, originFrame, layer) - originFrame + 1
 		if (hold < 1 || hold === current) return
 		const moving =
@@ -249,13 +252,11 @@ export const useViewportStore = defineStore('viewport', () => {
 		if (moving > 0) {
 			const name = project.layer(layer).name
 			const what = moving === 1 ? '1 shot' : `${moving} shots`
-			if (
-				!confirm(
-					`Hold #${originFrame} on "${name}" for ${hold} frames?\n\n${what} after it move later on this layer (their files are renamed on the next save).`
-				)
-			) {
-				return
-			}
+			const ok = await ask(
+				`${what} after it move later on this layer (their files are renamed on the next save).`,
+				{title: `Hold #${originFrame} on "${name}" for ${hold} frames?`, confirmLabel: 'Hold'}
+			)
+			if (!ok) return
 		}
 		project.setHold(originFrame, layer, hold)
 		// Keep the cursor on the held shot's last frame when it grew, so

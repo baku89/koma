@@ -124,9 +124,13 @@ export const useCncStore = defineStore('cnc', () => {
 				{
 					id: 'send-gcode',
 					label: 'Send G-Code',
-					perform: () => {
-						const gcode = prompt('G-code', '')
-						if (gcode) send(gcode)
+					perform: async () => {
+						const result = await Tq.modal.prompt(
+							{gcode: ''},
+							{gcode: {type: 'string'}},
+							{title: 'Send G-Code'}
+						)
+						if (result?.gcode) send(result.gcode)
 					},
 				},
 			],

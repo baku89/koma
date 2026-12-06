@@ -12,6 +12,7 @@ import {computed, ref} from 'vue'
 
 import {useProjectStore} from '@/stores/project'
 import {useViewportStore} from '@/stores/viewport'
+import {notify, notifyError} from '@/utils/notify'
 
 import {type CutPreset, formatDuration, GCODE_EXTENSIONS, isGcodeFilename, totalMillTime} from '../cuts'
 import {useMillStore} from '../stores/machines'
@@ -72,7 +73,7 @@ async function cut() {
 	try {
 		await sequence.cutFrame(frame.value, layer.value)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -104,7 +105,7 @@ async function attach() {
 			await sequence.attachCutFile(frame.value + i, layer.value, file)
 		}
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -115,13 +116,13 @@ const presetDragOver = ref(false)
 async function savePresets(files: File[]) {
 	const gcodes = files.filter(f => isGcodeFilename(f.name))
 	if (gcodes.length === 0) {
-		if (files.length > 0) alert(`Not a G-code file (${GCODE_EXTENSIONS.join(' ')})`)
+		if (files.length > 0) notify(`Not a G-code file (${GCODE_EXTENSIONS.join(' ')})`)
 		return
 	}
 	try {
 		for (const file of gcodes) await sequence.addCutPreset(file)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -134,7 +135,7 @@ async function applyPreset(preset: CutPreset) {
 	try {
 		await sequence.applyCutPreset(preset, frame.value, layer.value)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 

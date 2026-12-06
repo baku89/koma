@@ -18,6 +18,7 @@ import {
 	registerCapturedAsset,
 	resizeBlobImage,
 } from '@/utils'
+import {ask} from '@/utils/notify'
 import {isVideoFilename, openVideoFrames} from '@/utils/videoFrames'
 
 import {useProjectStore} from './project'
@@ -53,15 +54,13 @@ export const useVideoImportStore = defineStore('videoImport', () => {
 			const what = total ? `${total} frames` : 'the frames'
 			const replace = existing > 0 ? `\n\n${existing} existing shot${existing > 1 ? 's' : ''} on "${name}" from #${frame} will be replaced.` : ''
 			const via = source.reader === 'ffmpeg' ? 'ffmpeg' : 'this browser'
-			if (
-				!confirm(
-					`Import ${what} of ${file.name} (${source.width}×${source.height}${
-						source.fps ? `, ${+source.fps.toFixed(3)} fps` : ''
-					}, via ${via}) as guide images on "${name}" from #${frame}?${replace}`
-				)
-			) {
-				return 0
-			}
+			const ok = await ask(
+				`${file.name}: ${source.width}×${source.height}${
+					source.fps ? `, ${+source.fps.toFixed(3)} fps` : ''
+				}, read via ${via}.${replace}`,
+				{title: `Import ${what} as guide images on "${name}" from #${frame}?`, confirmLabel: 'Import'}
+			)
+			if (!ok) return 0
 
 			abort = new AbortController()
 			const {signal} = abort

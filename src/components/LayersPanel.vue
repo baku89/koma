@@ -12,6 +12,7 @@ import {computed, ref} from 'vue'
 
 import {useProjectStore} from '@/stores/project'
 import {useViewportStore} from '@/stores/viewport'
+import {notifyError} from '@/utils/notify'
 
 const Tq = useTweeq()
 const project = useProjectStore()
@@ -31,7 +32,7 @@ function commitName(index: number) {
 	project.renameLayer(index, draft).catch(e => {
 		// eslint-disable-next-line no-console
 		console.error('[layers] rename failed', e)
-		alert(`Could not move the layer's folder: ${(e as Error).message}`)
+		notifyError(`Could not move the layer's folder: ${(e as Error).message}`)
 	})
 }
 

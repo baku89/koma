@@ -69,6 +69,7 @@ import {
 	nativeRename,
 	registerNativeChildDir,
 } from '@/utils/nativePath'
+import {notifyError} from '@/utils/notify'
 import type {PreviewStroke} from '@/utils/previewDrawing'
 import type {AssetLayout} from '@/utils/projectLayout'
 
@@ -782,7 +783,7 @@ export const useProjectStore = defineStore('project', () => {
 		} catch {
 			// Handle revoked / folder gone — forget it.
 			recentProjects.value = recentProjects.value.filter(p => p !== entry)
-			alert(`Could not open "${entry.name}".`)
+			notifyError(`Could not open "${entry.name}".`)
 		}
 	}
 

@@ -10,6 +10,7 @@ import {computed, ref} from 'vue'
 
 import {useCameraStore} from '@/stores/camera'
 import {useProjectStore} from '@/stores/project'
+import {ask} from '@/utils/notify'
 
 import {FOCUS_MM_RANGE, FOCUS_MODE_LABELS, FOCUS_MODES} from '../lens'
 import {useLensStore} from '../stores/lens'
@@ -109,8 +110,13 @@ async function openSheet() {
 	}
 }
 
-function clearSheet() {
-	if (!confirm('Remove all lens measurements from this project?')) return
+async function clearSheet() {
+	const ok = await ask('The lens table goes with them.', {
+		title: 'Remove all lens measurements from this project?',
+		confirmLabel: 'Remove',
+		destructive: true,
+	})
+	if (!ok) return
 	lens.clearSamples()
 }
 

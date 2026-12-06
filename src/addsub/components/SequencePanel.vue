@@ -4,6 +4,7 @@ import {computed} from 'vue'
 
 import {useCameraStore} from '@/stores/camera'
 import {useProjectStore} from '@/stores/project'
+import {notifyError} from '@/utils/notify'
 
 import {formatPlan} from '../plan'
 import {
@@ -49,7 +50,7 @@ async function setPlanFromCurrent() {
 	try {
 		await sequence.setPlanFromCurrent(captureFrame.value, project.captureShot.layer)
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -57,7 +58,7 @@ async function goToPlan() {
 	try {
 		await sequence.goToPlan()
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 

@@ -4,6 +4,7 @@ import {onMounted, ref} from 'vue'
 
 import {useOpfsStore} from '@/stores/opfs'
 import {useProjectStore} from '@/stores/project'
+import {ask} from '@/utils/notify'
 
 const Tq = useTweeq()
 const project = useProjectStore()
@@ -43,8 +44,13 @@ function onOpen(row: Row) {
 	run(() => project.open(row.handle))
 }
 
-function onDelete(row: Row) {
-	if (!confirm(`Delete “${row.name}”? This can't be undone.`)) return
+async function onDelete(row: Row) {
+	const ok = await ask("This can't be undone.", {
+		title: `Delete “${row.name}”?`,
+		confirmLabel: 'Delete',
+		destructive: true,
+	})
+	if (!ok) return
 	run(() => project.deleteInAppProject(row))
 }
 

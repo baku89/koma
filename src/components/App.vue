@@ -65,6 +65,7 @@ import {
 	saveBlobAs,
 } from '@/utils/exportVideo'
 import {fitH264Size} from '@/utils/mp4'
+import {ask, notify, notifyError} from '@/utils/notify'
 import {
 	discoverSerialPorts,
 	requestSerialPort,
@@ -161,7 +162,7 @@ watch(
 		if (!error || previous) return
 		void playSound('sound/Onoma-Negative07-4(Low-Short).mp3')
 		speak('Saving failed')
-		alert(
+		notifyError(
 			`Koma cannot save this project. Frames shot since the last save exist only in memory: do not reload or close this window.\n\n${error}`
 		)
 	}
@@ -377,7 +378,7 @@ const {fn: shoot} = preventConcurrentExecution(
 			await playSound('sound/Onoma-Negative07-4(Low-Short).mp3')
 			speak('Not saved. The shutter did not fire')
 			const reason = e instanceof Error ? e.message : String(e)
-			alert(
+			notifyError(
 				`The shutter did not fire: earlier frames are not safely on disk. Do not reload or close this window.\n\n${reason}`
 			)
 			throw new Error(`Not saved: ${reason}`)
@@ -686,13 +687,13 @@ async function applyConfigsFromShot(
 ) {
 	const {tethr} = camera
 	if (!tethr) {
-		alert('No camera is connected.')
+		notify('No camera is connected.')
 		return
 	}
 
 	const configs = shot?.cameraConfigs as Record<string, unknown> | undefined
 	if (!configs) {
-		alert(`No ${what} to copy: the selected cell has no shot (or no camera record).`)
+		notify(`No ${what} to copy: the selected cell has no shot (or no camera record).`)
 		return
 	}
 
@@ -700,7 +701,7 @@ async function applyConfigsFromShot(
 		names.filter(name => configs[name] !== undefined).map(name => [name, configs[name]])
 	)
 	if (Object.keys(subset).length === 0) {
-		alert(`The selected shot recorded no ${what}.`)
+		notify(`The selected shot recorded no ${what}.`)
 		return
 	}
 
@@ -721,7 +722,7 @@ function applyExposureFromShot(shot: Shot | null) {
  */
 async function migrateLayerFolders() {
 	if (project.assetLayout === 3) {
-		alert('This project already keeps its images in layer folders, named by project and layer')
+		notify('This project already keeps its images in layer folders, named by project and layer')
 		return
 	}
 	const renameOnly = project.assetLayout === 2
@@ -737,7 +738,7 @@ async function migrateLayerFolders() {
 	const what = renameOnly
 		? `Rename this project's images to <project>_<layer>_0001.jpg?`
 		: `Move this project's images into one folder per layer, named <project>_<layer>_0001.jpg?`
-	if (!confirm(`${what}\n\n${note}`)) return
+	if (!(await ask(note, {title: what, confirmLabel: renameOnly ? 'Rename' : 'Move'}))) return
 	await project.migrateToLayerFolders()
 	project.save()
 }
@@ -746,7 +747,7 @@ async function recallForSelectedShot(run: () => Promise<void>) {
 	try {
 		await run()
 	} catch (e) {
-		alert(e instanceof Error ? e.message : String(e))
+		notifyError(e)
 	}
 }
 
@@ -808,7 +809,7 @@ Tq.actions.register([
 							perform() {
 								const p = project.nativeProjectPath()
 								if (!p) {
-									alert(
+									notify(
 										'This project is not in a folder on disk ' +
 											'(in-app projects live in the browser storage). ' +
 											'Use Save Project As… to put it in a folder.'
@@ -896,7 +897,7 @@ Tq.actions.register([
 						buzz('done')
 						await saveBlobAs(blob, exportVideoFilename(project.name, from, to, fps))
 						if (codec !== 'avc') {
-							alert(
+							notify(
 								`H.264 isn't available in this browser, so the file was written as ${codec.toUpperCase()}. Chrome plays it; QuickTime won't.`
 							)
 						}
@@ -904,7 +905,7 @@ Tq.actions.register([
 						document.title = title
 						if (e instanceof DOMException && e.name === 'AbortError') return
 						buzz('error')
-						alert(`Export failed: ${e instanceof Error ? e.message : String(e)}`)
+						notifyError(`Export failed: ${e instanceof Error ? e.message : String(e)}`)
 					}
 				},
 			},
@@ -1188,7 +1189,7 @@ Tq.actions.register([
 				async perform() {
 					const result = await requestSerialPort()
 					if (result.status === 'rejected' || result.status === 'owned') {
-						alert(serialRequestError(result))
+						notifyError(serialRequestError(result))
 					}
 				},
 			},
@@ -1309,7 +1310,7 @@ Tq.actions.register([
 								if (!shot) return
 								const p = nativeAssetPath(shot.jpg) ?? nativeAssetPath(shot.lv)
 								if (!p) {
-									alert(
+									notify(
 										'This shot has no file in a folder on disk yet ' +
 											'(unsaved, or an in-app project).'
 									)
