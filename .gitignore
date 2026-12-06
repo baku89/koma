@@ -34,3 +34,6 @@ public/_dev-*
 build/
 
 __pycache__/
+
+# Claude Code temp dirs
+private/
