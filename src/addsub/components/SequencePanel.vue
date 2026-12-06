@@ -415,6 +415,6 @@ function setParkFromRig() {
 	grid-column 1 / 3
 	list-style none
 	font-size 0.8em
-	color orange
+	color var(--tq-color-warning)
 	padding 0 0 var(--tq-gap-group) var(--tq-gap-section)
 </style>
