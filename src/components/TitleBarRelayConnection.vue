@@ -17,24 +17,6 @@ const relay = useRelayStore()
 const project = useProjectStore()
 const remoteJog = useRemoteJogStore()
 
-const open = ref(false)
-const trigger = ref<HTMLElement>()
-let lastDismissAt = 0
-
-function onTriggerClick() {
-	if (performance.now() - lastDismissAt < 200) return
-	open.value = !open.value
-}
-
-function onUpdateOpen(value: boolean) {
-	if (!value) lastDismissAt = performance.now()
-	open.value = value
-}
-
-watch(open, isOpen => {
-	if (isOpen) trigger.value?.focus()
-})
-
 const stateText = computed(() => {
 	if (!relay.enabled) return 'Off'
 	if (relay.connected) {
@@ -53,11 +35,11 @@ const lastSync = computed(() =>
 	relay.lastSyncAt ? new Date(relay.lastSyncAt).toLocaleTimeString() : '—'
 )
 
-const stateClass = computed(() => {
-	if (!relay.enabled) return ''
+const tone = computed(() => {
+	if (!relay.enabled) return undefined
 	if (relay.error || relay.syncError) return 'error'
 	if (relay.syncing) return 'busy'
-	return ''
+	return undefined
 })
 
 // Phone jog pendant (/jog.html served by the relay; stores/remoteJog.ts).
@@ -87,142 +69,92 @@ watch(
 )</script>
 
 <template>
-	<button
-		ref="trigger"
-		v-tooltip="tooltip"
-		class="trigger"
-		:class="stateClass"
-		@click="onTriggerClick"
+	<Tq.TitleBarStatus
+		:icon="relay.syncing ? 'eos-icons:bubble-loading' : 'mdi:monitor-share'"
+		:active="relay.enabled ? relay.connected : undefined"
+		:tone="tone"
+		:tooltip="tooltip"
+		title="Exhibit relay"
+		:state="stateText"
 	>
-		<Tq.IconIndicator
-			:icon="relay.syncing ? 'eos-icons:bubble-loading' : 'mdi:monitor-share'"
-			:active="relay.enabled ? relay.connected : undefined"
-			glow
-		/>
-	</button>
-	<Tq.Popover
-		:reference="trigger ?? null"
-		:open="open"
-		placement="bottom-end"
-		arrow
-		exit-transition
-		@update:open="onUpdateOpen"
-	>
-		<div class="menu">
-			<div class="head">
-				<span class="name">Exhibit relay</span>
-				<span class="state" :class="stateClass">{{ stateText }}</span>
-			</div>
-			<Tq.InputGroup>
-				<Tq.InputString
-					v-model="relay.host"
-					v-tooltip="'Host name or IP of the exhibit machine (koma-relay)'"
-					font="monospace"
-					placeholder="koma-exhibit.local"
-					class="host"
-					@confirm="relay.normalizeHost()"
-				/>
-				<Tq.InputNumber
-					v-model="relay.port"
-					v-tooltip="`Port (koma-relay default ${RELAY_DEFAULT_PORT})`"
-					:min="1"
-					:max="65535"
-					:step="1"
-					:precision="0"
-					:default="RELAY_DEFAULT_PORT"
-					:bar="false"
-					prefix=":"
-					class="port"
-				/>
-			</Tq.InputGroup>
+		<Tq.InputGroup>
 			<Tq.InputString
-				v-model="relay.token"
+				v-model="relay.host"
+				v-tooltip="'Host name or IP of the exhibit machine (koma-relay)'"
 				font="monospace"
-				placeholder="token (optional)"
+				placeholder="koma-exhibit.local"
+				class="host"
+				@confirm="relay.normalizeHost()"
 			/>
-			<Tq.InputCheckbox
-				v-model="project.exhibitSync"
-				v-tooltip="'Send this project to the exhibit machine: its previews, project.json and the live view. Saved with the project; off by default. The copy already on the machine stays when you turn it off.'"
-				label="Share this project"
+			<Tq.InputNumber
+				v-model="relay.port"
+				v-tooltip="`Port (koma-relay default ${RELAY_DEFAULT_PORT})`"
+				:min="1"
+				:max="65535"
+				:step="1"
+				:precision="0"
+				:default="RELAY_DEFAULT_PORT"
+				:bar="false"
+				prefix=":"
+				class="port"
 			/>
-			<Tq.InputGroup>
-				<Tq.InputButton
-					label="Sync now"
-					icon="mdi:cloud-upload-outline"
-					:disabled="!relay.connected || !relay.projectShared"
-					@click="relay.syncNow()"
+		</Tq.InputGroup>
+		<Tq.InputString
+			v-model="relay.token"
+			font="monospace"
+			placeholder="token (optional)"
+		/>
+		<Tq.InputCheckbox
+			v-model="project.exhibitSync"
+			v-tooltip="'Send this project to the exhibit machine: its previews, project.json and the live view. Saved with the project; off by default. The copy already on the machine stays when you turn it off.'"
+			label="Share this project"
+		/>
+		<Tq.InputGroup>
+			<Tq.InputButton
+				label="Sync now"
+				icon="mdi:cloud-upload-outline"
+				:disabled="!relay.connected || !relay.projectShared"
+				@click="relay.syncNow()"
+			/>
+			<Tq.InputButton
+				label="Reconnect"
+				icon="mdi:refresh"
+				:disabled="!relay.enabled"
+				@click="relay.connect()"
+			/>
+		</Tq.InputGroup>
+		<dl class="stats">
+			<dt>Screens</dt>
+			<dd>{{ relay.peers.length }} connected · {{ relay.liveViewers }} watching live view</dd>
+			<dt>Display copy</dt>
+			<dd>last sync {{ lastSync }} · {{ prettyBytes(relay.pushedBytes) }} sent</dd>
+			<template v-if="relay.syncError">
+				<dt>Error</dt>
+				<dd class="error">{{ relay.syncError }}</dd>
+			</template>
+		</dl>
+		<div v-if="relay.enabled" class="jog">
+			<div class="jog-head">
+				<Tq.InputCheckbox
+					v-model="remoteJog.enabled"
+					v-tooltip="'Allow the phone jog page to move the machines (via the relay)'"
+					label="Phone jog"
 				/>
-				<Tq.InputButton
-					label="Reconnect"
-					icon="mdi:refresh"
-					:disabled="!relay.enabled"
-					@click="relay.connect()"
-				/>
-			</Tq.InputGroup>
-			<dl class="stats">
-				<dt>Screens</dt>
-				<dd>{{ relay.peers.length }} connected · {{ relay.liveViewers }} watching live view</dd>
-				<dt>Display copy</dt>
-				<dd>last sync {{ lastSync }} · {{ prettyBytes(relay.pushedBytes) }} sent</dd>
-				<template v-if="relay.syncError">
-					<dt>Error</dt>
-					<dd class="error">{{ relay.syncError }}</dd>
-				</template>
-			</dl>
-			<div v-if="relay.enabled" class="jog">
-				<div class="jog-head">
-					<Tq.InputCheckbox
-						v-model="remoteJog.enabled"
-						v-tooltip="'Allow the phone jog page to move the machines (via the relay)'"
-						label="Phone jog"
-					/>
-					<a :href="jogUrl" target="_blank" rel="noopener" class="jog-link">{{ jogUrl }}</a>
-					<span v-if="jogUrlNote" class="jog-note">{{ jogUrlNote }}</span>
-				</div>
-				<img v-if="jogQr" :src="jogQr" class="jog-qr" alt="QR code of the jog page" />
+				<a :href="jogUrl" target="_blank" rel="noopener" class="jog-link">{{ jogUrl }}</a>
+				<span v-if="jogUrlNote" class="jog-note">{{ jogUrlNote }}</span>
 			</div>
+			<img v-if="jogQr" :src="jogQr" class="jog-qr" alt="QR code of the jog page" />
 		</div>
-	</Tq.Popover>
+	</Tq.TitleBarStatus>
 </template>
 
 <style lang="stylus" scoped>
-.trigger
-	display flex
-	align-items center
-	cursor pointer
-
-	&.error :deep(.TqIconIndicator)
-		color var(--tq-color-error)
-
-.menu
-	width 17rem
-	display flex
-	flex-direction column
-	gap 0.5em
-
-.head
-	display flex
-	justify-content space-between
-	align-items baseline
-	gap 0.5em
-
 .host
 	flex 1
 
 .port
 	width 5.5em
 	flex none
-
-.name
-	font-weight bold
-
-.state
-	font-size 0.85em
-	opacity 0.7
-
-	&.error
-		color var(--tq-color-error)
-		opacity 1
 
 .jog
 	display flex

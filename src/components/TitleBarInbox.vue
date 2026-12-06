@@ -13,19 +13,6 @@ import {useInboxStore} from '@/stores/inbox'
 const inbox = useInboxStore()
 
 const open = ref(false)
-const trigger = ref<HTMLElement>()
-let lastDismissAt = 0
-
-function onTriggerClick() {
-	if (performance.now() - lastDismissAt < 200) return
-	open.value = !open.value
-}
-
-function onUpdateOpen(value: boolean) {
-	if (!value) lastDismissAt = performance.now()
-	open.value = value
-}
-
 watch(open, isOpen => {
 	if (isOpen) inbox.markSeen()
 })
@@ -51,33 +38,18 @@ function summary(e: (typeof inbox.entries)[number]) {
 </script>
 
 <template>
-	<button
+	<Tq.TitleBarStatus
 		v-if="inbox.entries.length > 0"
-		ref="trigger"
-		v-tooltip="tooltip"
-		class="trigger"
-		:class="{error: hasError}"
-		@click="onTriggerClick"
+		v-model:open="open"
+		icon="mdi:inbox-arrow-down"
+		:active="inbox.unseen > 0"
+		:tone="hasError ? 'error' : undefined"
+		:tooltip="tooltip"
+		title="Inbox"
+		state="patches from tools / relay"
+		width="19rem"
 	>
-		<Tq.IconIndicator
-			icon="mdi:inbox-arrow-down"
-			:active="inbox.unseen > 0"
-			glow
-		/>
-	</button>
-	<Tq.Popover
-		:reference="trigger ?? null"
-		:open="open"
-		placement="bottom-end"
-		arrow
-		exit-transition
-		@update:open="onUpdateOpen"
-	>
-		<div class="menu">
-			<div class="head">
-				<span class="name">Inbox</span>
-				<span class="state">patches from tools / relay</span>
-			</div>
+		<div class="entries">
 			<div
 				v-for="e in inbox.entries"
 				:key="`${e.name}@${e.at}`"
@@ -96,20 +68,11 @@ function summary(e: (typeof inbox.entries)[number]) {
 				<div v-if="e.messages.length > 5" class="detail">… {{ e.messages.length - 5 }} more</div>
 			</div>
 		</div>
-	</Tq.Popover>
+	</Tq.TitleBarStatus>
 </template>
 
 <style lang="stylus" scoped>
-.trigger
-	display flex
-	align-items center
-	cursor pointer
-
-	&.error :deep(.TqIconIndicator)
-		color var(--tq-color-error)
-
-.menu
-	width 19rem
+.entries
 	max-height 60vh
 	overflow-y auto
 	display flex
@@ -122,11 +85,8 @@ function summary(e: (typeof inbox.entries)[number]) {
 	align-items baseline
 	gap 0.5em
 
-.name
 .note
 	font-weight bold
-
-.note
 	overflow-wrap anywhere
 
 .state

@@ -5,29 +5,11 @@
  * interaction pattern as the machine and camera popups.
  */
 import * as Tq from 'tweeq'
-import {computed, ref, watch} from 'vue'
+import {computed} from 'vue'
 
 import {LED_MODE_ICONS, LED_MODE_LABELS, LED_MODES, useLedStore} from '../stores/led'
 
 const led = useLedStore()
-
-const open = ref(false)
-const trigger = ref<HTMLElement>()
-let lastDismissAt = 0
-
-function onTriggerClick() {
-	if (performance.now() - lastDismissAt < 200) return
-	open.value = !open.value
-}
-
-function onUpdateOpen(value: boolean) {
-	if (!value) lastDismissAt = performance.now()
-	open.value = value
-}
-
-watch(open, isOpen => {
-	if (isOpen) trigger.value?.focus()
-})
 
 const stateText = computed(() => {
 	if (!led.connected) return led.connecting ? 'Connecting…' : 'Not connected'
@@ -54,38 +36,26 @@ const modeText = computed(() => {
 
 const tooltip = computed(() => `LED Wall: ${stateText.value}${modeText.value ? ` — ${modeText.value}` : ''}`)
 
-const stateClass = computed(() => {
-	if (!led.connected) return ''
-	if (led.lastError) return 'alarm'
-	if (led.chasing || led.mode === 'work') return 'busy'
-	return ''
+const tone = computed(() => {
+	if (!led.connected) return undefined
+	if (led.lastError) return 'error'
+	if (led.chasing || led.mode === 'work') return 'warning'
+	return undefined
 })
 </script>
 
 <template>
-	<button
-		ref="trigger"
-		v-tooltip="tooltip"
-		class="trigger"
-		:class="stateClass"
-		@click="onTriggerClick"
+	<Tq.TitleBarStatus
+		icon="mdi:led-strip-variant"
+		:active="led.connected"
+		:tone="tone"
+		:tooltip="tooltip"
+		title="LED Wall"
+		:state="stateText"
+		:error="led.lastError ?? undefined"
+		width="max-content"
 	>
-		<Tq.IconIndicator icon="mdi:led-strip-variant" :active="led.connected" glow />
-	</button>
-	<Tq.Popover
-		:reference="trigger ?? null"
-		:open="open"
-		placement="bottom-end"
-		arrow
-		exit-transition
-		@update:open="onUpdateOpen"
-	>
-		<div class="menu">
-			<div class="head">
-				<span class="name">LED Wall</span>
-				<span class="state" :class="stateClass">{{ stateText }}</span>
-			</div>
-			<div v-if="led.lastError" class="alarm-row">{{ led.lastError }}</div>
+		<div class="body">
 			<Tq.InputButton
 				:label="led.connected ? 'Disconnect' : 'Connect…'"
 				:icon="led.connected ? 'mdi:link-off' : 'mdi:link'"
@@ -105,61 +75,23 @@ const stateClass = computed(() => {
 				<template v-if="led.lastShow"> · {{ led.lastShow.latencyMs.toFixed(0) }} ms</template>
 			</div>
 		</div>
-	</Tq.Popover>
+	</Tq.TitleBarStatus>
 </template>
 
 <style lang="stylus" scoped>
-.trigger
-	display flex
-	align-items center
-	cursor pointer
-
-	&.alarm :deep(.TqIconIndicator)
-		color var(--tq-color-error)
-
-	&.busy :deep(.TqIconIndicator)
-		color var(--tq-color-warning)
-
-.menu
+.body
 	// As wide as the widest row of buttons; the text rows wrap inside that.
-	width max-content
 	min-width 17rem
 	display flex
 	flex-direction column
 	gap 0.5em
 
-	:deep(.TqInputGroup > *)
-		flex-grow 1
-
-.head
-	display flex
-	justify-content space-between
-	align-items baseline
-	gap 0.5em
-
-.name
-	font-weight bold
-
-.state
-	font-size 0.85em
-	opacity 0.7
-
-	&.alarm
-		color var(--tq-color-error)
-		opacity 1
-
-.alarm-row
-	font-size 0.85em
-	color var(--tq-color-error)
-
 // Text rows take the menu's width instead of setting it.
-.alarm-row, .mode
+.mode
 	width 0
 	min-width 100%
-
-.mode
 	font-size 0.85em
-	opacity 0.7
+	color var(--tq-color-text-mute)
 	overflow hidden
 	text-overflow ellipsis
 	white-space nowrap
