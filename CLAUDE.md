@@ -8,7 +8,7 @@ Project knowledge for koma (a stop-motion capture app). Consolidated from the fi
 - **The to-do list is `TODO.md`** (repository root, in priority order). Add unimplemented proposals and "later" items there, and delete them when done. The history goes in this file.
 - **Always reply in Japanese** (the user often writes in English but wants answers in Japanese. Explicitly requested 2026-06-02). Write prose and explanations in Japanese; keep code/commands/paths/identifiers/technical proper nouns (API names etc.) as they are.
 - **CLAUDE.md / ADDSUB.md are written in English** to save tokens (user's request, 2026-11-29; both files were translated from Japanese that day, the Japanese originals are in git history before that commit). Keep new entries in English. Replies to the user are still in Japanese.
-- **tweeq / tethr are vendored submodules** (under `dev_modules/`). vite alias + tsconfig `paths` **resolve them to src**, so edits take effect immediately (no build needed, `lib/` does not exist). The user wants the submodules edited directly.
+- **tweeq / tethr are vendored submodules** (under `dev_modules/`). vite alias + tsconfig `paths` **resolve them to src**, so edits take effect immediately (no build needed, `lib/` does not exist). The user wants the submodules edited directly. **Since 2026-12-06 tweeq tracks its `glisp` branch** (116 commits ahead of `main`); rollback point = tag `pre-tweeq-glisp-2026-12-06` in both koma and tweeq.
 
 ---
 
