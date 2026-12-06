@@ -240,14 +240,13 @@ const saveStatus = computed(() => {
 			<TitleBarLedConnection />
 			<TitleBarRelayConnection />
 			<TitleBarInbox />
-			<button
-				v-tooltip="'Emergency stop: feed-hold the mill and the Box Rig, stop the spindle (shift+esc)'"
+			<Tq.InputButton
 				class="estop"
+				icon="mdi:octagon"
+				label="ESTOP"
+				tooltip="Emergency stop: feed-hold the mill and the Box Rig, stop the spindle (shift+esc)"
 				@click="sequence.estop()"
-			>
-				<Tq.Icon icon="mdi:octagon" />
-				ESTOP
-			</button>
+			/>
 		</template>
 	</Tq.TitleBar>
 </template>
@@ -256,27 +255,16 @@ const saveStatus = computed(() => {
 @import '../../dev_modules/tweeq/src/common.styl'
 
 .estop
-	display inline-flex
-	align-items center
-	gap 0.3em
-	height var(--tq-input-height)
-	padding 0 0.7em
+	// The standard button, filled with the theme's error color instead of the accent.
+	--tq-color-accent var(--tq-color-error)
+	--tq-color-accent-hover var(--tq-color-error)
+	--tq-color-on-accent var(--tq-color-on-error)
 	margin-left var(--tq-gap-control)
 	font-weight 700
-	font-size 0.8em
 	letter-spacing 0.08em
-	color #fff
-	background #c62828
-	border 1.5px solid #ff5252
-	border-radius var(--tq-radius-input)
-	cursor pointer
-	-webkit-app-region no-drag
 
-	&:hover
-		background #e53935
-
-	&:active
-		background #8e0000
+	&:not(:disabled):hover
+		filter brightness(1.15)
 
 
 .cut
