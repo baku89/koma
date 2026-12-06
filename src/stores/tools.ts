@@ -76,6 +76,12 @@ export const useToolsStore = defineStore('tools', () => {
 
 	let ws: WebSocket | null = null
 	let retry: ReturnType<typeof setTimeout> | null = null
+	/**
+	 * Another koma tab took over the bridge. Reconnecting on a timer would
+	 * take it back, and the two tabs would trade it every RECONNECT_MS
+	 * forever; instead this tab waits until the user comes back to it.
+	 */
+	let replaced = false
 
 	function send(msg: unknown) {
 		if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
@@ -180,10 +186,22 @@ export const useToolsStore = defineStore('tools', () => {
 			if (ws !== socket) return
 			ws = null
 			connected.value = false
-			if (ev.code === 4000) lastError.value = `bridge: ${ev.reason || 'replaced'}`
+			if (ev.code === 4000) {
+				replaced = true
+				lastError.value = 'another koma tab is using the tools bridge — focus this tab to take it back'
+				return
+			}
 			scheduleReconnect()
 		}
 	}
+
+	function reclaim() {
+		if (!replaced || document.visibilityState !== 'visible') return
+		replaced = false
+		connect()
+	}
+	window.addEventListener('focus', reclaim)
+	document.addEventListener('visibilitychange', reclaim)
 
 	connect()
 
