@@ -44,18 +44,10 @@ interface RawShot {
 	previzFrame?: number
 }
 
-interface RawTrashed {
-	shot: RawShot
-	frame: number
-	layer: number
-	deletedAt: number
-}
-
 interface RawProject {
 	name: string
 	fps: number
 	komas: ({shots: (RawShot | null)[]} | null)[]
-	trash?: RawTrashed[]
 	previewRange?: [number, number]
 	captureShot?: {frame: number; layer: number}
 	layers?: {id?: string; name?: string; deleted?: boolean}[]
@@ -84,10 +76,9 @@ export interface ExhibitFrame {
 	layer: number
 	/**
 	 * main: the film; previz: a not-yet-shot film frame filled from the previz
-	 * layer; live: a take on another layer (test, replay, park…); trash: a
-	 * discarded take kept in _trash.
+	 * layer; live: a take on another layer (test, replay, park…).
 	 */
-	take: 'main' | 'previz' | 'live' | 'trash'
+	take: 'main' | 'previz' | 'live'
 	filename: string
 	captureDate?: number
 	cameraConfigs?: Record<string, unknown>
@@ -187,8 +178,8 @@ function previzFilenameFor(frame: number): string | null {
 /**
  * What screen A loops: first the film as it stands — every frame of the Main
  * layer, and where a frame hasn't been shot yet, the previz render for it —
- * then every other take (tests, replays, park references, and the discarded
- * ones in the trash) in the order they were shot.
+ * then every other take (tests, replays, park references) in the order they
+ * were shot. Discarded takes in `_trash` are never exhibited (2026-12-07).
  */
 const frames = computed<ExhibitFrame[]>(() => {
 	const p = project.value
@@ -198,20 +189,14 @@ const frames = computed<ExhibitFrame[]>(() => {
 	const previz = previzLayerIndices(p)
 	const previzSet = new Set(previz)
 	const out: ExhibitFrame[] = []
-	const push = (
-		shot: RawShot,
-		frame: number,
-		layer: number,
-		take: ExhibitFrame['take'],
-		dir = ''
-	) => {
+	const push = (shot: RawShot, frame: number, layer: number, take: ExhibitFrame['take']) => {
 		const filename = refFilename(shot.lv)
 		if (!filename) return
 		out.push({
 			frame,
 			layer,
 			take,
-			filename: dir ? `${dir}/${filename}` : filename,
+			filename,
 			captureDate: shot.captureDate,
 			cameraConfigs: shot.cameraConfigs,
 			rig: shot.rig,
@@ -241,23 +226,18 @@ const frames = computed<ExhibitFrame[]>(() => {
 
 	// 2. Every other take, chronologically.
 	const takes: {f: ExhibitFrame; i: number}[] = []
-	const collect = (shot: RawShot, frame: number, layer: number, take: 'live' | 'trash', dir = '') => {
+	const collect = (shot: RawShot, frame: number, layer: number) => {
 		const before = out.length
-		push(shot, frame, layer, take, dir)
+		push(shot, frame, layer, 'live')
 		if (out.length > before) takes.push({f: out.pop()!, i: takes.length})
 	}
 	p.komas.forEach((koma, frame) => {
 		koma?.shots?.forEach((shot, layer) => {
 			if (!shot || layer === 0 || previzSet.has(layer) || gone.has(layer)) return
 			if (allowed && !allowed.has(layer)) return
-			collect(shot, frame, layer, 'live')
+			collect(shot, frame, layer)
 		})
 	})
-	for (const t of p.trash ?? []) {
-		if (!t?.shot || previzSet.has(t.layer) || gone.has(t.layer)) continue
-		if (allowed && !allowed.has(t.layer)) continue
-		collect(t.shot, t.frame, t.layer, 'trash', '_trash')
-	}
 	takes.sort((a, b) => {
 		const da = a.f.captureDate ?? Infinity
 		const db = b.f.captureDate ?? Infinity
@@ -385,10 +365,6 @@ async function seedFromUrl(h: FileSystemDirectoryHandle, base: string) {
 			const f = refFilename(shot?.lv)
 			if (f) files.add(f)
 		}
-	}
-	for (const t of p.trash ?? []) {
-		const f = refFilename(t?.shot?.lv)
-		if (f) files.add(`_trash/${f}`)
 	}
 	await writeInto(h, 'project.json', new Blob([text]))
 	// previz/frames.json and the G-code it references (for the G-CODE pane).

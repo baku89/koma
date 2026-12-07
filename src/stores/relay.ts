@@ -5,8 +5,10 @@
  * Three jobs, all fire-and-forget so the capture path never waits on them:
  *
  * 1. **Display copy of the project.** After every save (project.onSaved) the
- *    files the screens need — project.json, the `_lv` previews (live and in
- *    `_trash`) and whatever extra files were registered (previz/frames.json,
+ *    files the screens need — project.json, the `_lv` previews of live shots
+ *    (never `_trash`: discarded takes are not exhibited, and the pushed
+ *    project.json has its `trash` ledger emptied so even an older exhibit
+ *    build drops them) and whatever extra files were registered (previz/frames.json,
  *    the G-code it references…) — are pushed over HTTP. Only what changed
  *    goes: each wanted file carries a *tag* (the asset id for previews, a
  *    version stamp for extras). A file whose tag we already pushed is skipped
@@ -49,7 +51,7 @@ import {defineStore} from 'pinia'
 import {useTweeq} from 'tweeq'
 import {computed, readonly, ref, shallowRef, watch} from 'vue'
 
-import {getAssetFilename, TRASH_DIR} from '@/utils/assets'
+import {getAssetFilename} from '@/utils/assets'
 
 import {useProjectStore} from './project'
 
@@ -84,6 +86,22 @@ export function parseRelayAddress(text: string): {host: string; port?: number} {
 		if (port >= 1 && port <= 65535) return {host: m[1], port}
 	}
 	return {host: s}
+}
+
+/**
+ * The project.json as the screens get it: the `trash` ledger emptied, so no
+ * exhibit build (old or new) shows discarded takes. Unparseable → as is.
+ */
+async function withoutTrash(json: Blob): Promise<Blob> {
+	const text = await json.text()
+	try {
+		const p = JSON.parse(text)
+		if (!Array.isArray(p?.trash) || p.trash.length === 0) return json
+		p.trash = []
+		return new Blob([JSON.stringify(p)], {type: 'application/json'})
+	} catch {
+		return json
+	}
 }
 
 const PUSH_CONCURRENCY = 4
@@ -468,12 +486,7 @@ export const useRelayStore = defineStore('relay', () => {
 				if (name) add(name, shot.lv)
 			})
 		}
-		for (const t of project.trash) {
-			const id = t.shot?.lv
-			if (!id) continue
-			const name = getAssetFilename(id)
-			if (name) add(`${TRASH_DIR}/${name}`, id)
-		}
+		// `_trash` previews are not sent: discarded takes are not exhibited.
 		for (const provider of extraProviders) {
 			try {
 				for (const f of await provider()) add(f.rel, f.tag)
@@ -527,7 +540,7 @@ export const useRelayStore = defineStore('relay', () => {
 		assertStillShared()
 		const json = await getFile(dir, 'project.json')
 		if (json) {
-			const info = await put('project.json', json, json.lastModified)
+			const info = await put('project.json', await withoutTrash(json), json.lastModified)
 			server.set('project.json', info)
 		}
 		pending.value = 0
