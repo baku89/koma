@@ -14,6 +14,7 @@ import {useViewportStore} from '@/stores/viewport'
 import {toTime} from '@/utils'
 import {notifyError} from '@/utils/notify'
 
+import TitleBarAuxConnection from './TitleBarAuxConnection.vue'
 import TitleBarCameraConnection from './TitleBarCameraConnection.vue'
 import TitleBarInbox from './TitleBarInbox.vue'
 import TitleBarMachineConnection from './TitleBarMachineConnection.vue'
@@ -240,6 +241,7 @@ const saveStatus = computed(() => {
 			<TitleBarMachineConnection :machine="rig" />
 			<TitleBarLedConnection />
 			<TitleBarRelayConnection />
+			<TitleBarAuxConnection />
 			<TitleBarInbox />
 			<Tq.InputButton
 				class="estop"
