@@ -232,14 +232,17 @@ function claimNextJob() {
 }
 
 async function decode(job: {frame: number; layer: number; id: string}) {
-	const [bw, bh] = backing.value
+	const [bw] = backing.value
 	// Regenerate the lv from the hi-res jpg if its file is missing.
 	await project.ensureLv(job.frame, job.layer)
 	const blob = await resolveBlob(job.id)
 	if (!blob) return null
+	// Only the width: the height then follows the picture's own aspect. Giving
+	// both squeezed a picture whose aspect differs from the project's into the
+	// project's shape (drawing fits it with fitContain, which needs the bitmap
+	// to still have its own proportions).
 	return createImageBitmap(blob, {
 		resizeWidth: bw,
-		resizeHeight: bh,
 		resizeQuality: 'medium',
 	})
 }
