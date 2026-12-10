@@ -2029,8 +2029,16 @@ export const useProjectStore = defineStore('project', () => {
 		return project.komas.length
 	})
 	function setDuration(value: number) {
-		while (value >= project.komas.length) {
-			project.komas.push({shots: []})
+		const missing = value + 1 - project.komas.length
+		if (missing <= 0) return
+		// One write for all of them, with autosave and history looking away
+		// meanwhile: pushing frame by frame re-ran the watchers on the whole
+		// timeline at every push (2 s for 800 frames).
+		beginInteraction()
+		try {
+			project.komas.push(...Array.from({length: missing}, () => ({shots: []})))
+		} finally {
+			endInteraction()
 		}
 	}
 
