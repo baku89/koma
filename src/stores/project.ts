@@ -482,10 +482,17 @@ async function loadProject(dir: FileSystemDirectoryHandle): Promise<Project> {
 		// Detach audio into memory so its object URL can't break when the file is
 		// touched, and record that this copy already exists on disk so the first
 		// autosave doesn't rewrite it over itself.
-		const file = await readFileFromDirectory(dir, audioFile)
-		const src = new Blob([await file.arrayBuffer()], {type: file.type})
-		audioSavedDir.set(src, dir)
-		audio = {...audio, src}
+		// A missing audio file must not keep the whole project from opening.
+		try {
+			const file = await readFileFromDirectory(dir, audioFile)
+			const src = new Blob([await file.arrayBuffer()], {type: file.type})
+			audioSavedDir.set(src, dir)
+			audio = {...audio, src}
+		} catch (err) {
+			// eslint-disable-next-line no-console
+			console.error(`Audio file "${audioFile}" could not be read; opening without audio`, err)
+			audio = {...audio, src: undefined}
+		}
 	}
 
 	// Trash: register each displaced shot's bytes against the `_trash` subfolder so
