@@ -88,12 +88,17 @@ export const RIG_LIMITS = {
 } as const satisfies Record<'x' | 'y' | 'z', readonly [number, number]>
 
 /**
- * Where the mill parks for the shot, in its work coordinates (the G54 the
- * block was zeroed at): the table shifted 100 mm in mill Y so the block sits
- * clear of the spindle, head down at Z 0. The sequence's `extend` step goes
- * here (X/Y first, then Z) and `retract` returns the way it came (Z first).
+ * Where the mill parks for the shot, in **machine** coordinates: its home
+ * corner (X 0 / Y 0, head all the way up), which is where the table stood
+ * when the Box Rig's work origin was taken over the block on 2026-12-11.
+ * Machine rather than work coordinates so that re-zeroing G54 for a new
+ * block does not move the block as the camera sees it. The table stays here
+ * between frames; only a cut's G-code takes it under the spindle, and the
+ * sequence's `extend` step brings it back (Z up first, then X / Y). (Until
+ * 2026-12-11: work X 0 / Y 100 / Z 0, which the soft limits refused, and a
+ * `retract` step that went back to where the table had been.)
  */
-export const MILL_SHOOT_POSITION = {x: 0, y: 100, z: 0} as const
+export const MILL_SHOOT_POSITION = {x: 0, y: 0, z: 0} as const
 
 /**
  * Bump when the physical placement (led/layout.ts) changes; shots record the

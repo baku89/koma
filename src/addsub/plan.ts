@@ -43,7 +43,30 @@ export interface FramePlan {
 	 * between planned frames.
 	 */
 	led?: PlanLed
+	/**
+	 * What post does to this frame's picture: the rig shoots wide and unrolled
+	 * (its roll axis stays put), the delivered frame is cropped and rolled out
+	 * of it. The Preview and the export show the frame through this
+	 * (stores/postTransform.ts). Interpolated between planned frames.
+	 */
+	post?: PlanPost
+	/**
+	 * The point this frame is focused on (calibrated / world mm). In the
+	 * Target focus mode (stores/lens.ts) the camera is kept focused on the
+	 * capture frame's point through the lens table, so the plan survives a
+	 * re-measured table and a camera that ends up a little off its pose;
+	 * `cameraConfigs.focusDistance` is the raw lens position instead.
+	 * Interpolated between planned frames.
+	 */
+	focusTarget?: [number, number, number]
 	note?: string
+}
+
+export interface PlanPost {
+	/** Roll of the delivered camera about its optical axis, degrees (the picture turns clockwise by it). */
+	roll?: number
+	/** Crop factor (1.9 keeps the middle 1 / 1.9). Absent: the project's Preview Zoom. */
+	zoom?: number
 }
 
 export interface PlanLed {
@@ -145,6 +168,21 @@ export function interpolatePlan(
 	}
 	if (a.cameraConfigs) out.cameraConfigs = a.cameraConfigs
 	if (a.led) out.led = a.led
+	if (a.focusTarget || b.focusTarget) {
+		const fa = a.focusTarget ?? b.focusTarget!
+		const fb = b.focusTarget ?? a.focusTarget!
+		out.focusTarget = [lerp(fa[0], fb[0], t), lerp(fa[1], fb[1], t), lerp(fa[2], fb[2], t)]
+	}
+	if (a.post || b.post) {
+		const post: PlanPost = {}
+		for (const key of ['roll', 'zoom'] as const) {
+			const va = a.post?.[key]
+			const vb = b.post?.[key]
+			if (va === undefined && vb === undefined) continue
+			post[key] = va === undefined ? vb! : vb === undefined ? va : lerp(va, vb, t)
+		}
+		out.post = post
+	}
 	return out
 }
 
@@ -202,6 +240,13 @@ export function formatPlan(plan: FramePlan, digits = 1): string {
 		parts.push(cam.length ? cam.join(' ') : 'camera configs')
 	}
 	if (plan.led) parts.push('LED')
+	if (plan.focusTarget) parts.push(`focus at ${plan.focusTarget.map(v => v.toFixed(1)).join(', ')}`)
+	if (plan.post) {
+		const post: string[] = []
+		if (plan.post.roll !== undefined) post.push(`roll ${plan.post.roll.toFixed(digits)}°`)
+		if (plan.post.zoom !== undefined) post.push(`×${plan.post.zoom.toFixed(2)}`)
+		if (post.length) parts.push(`post ${post.join(' ')}`)
+	}
 	return parts.join(' · ') || 'empty'
 }
 

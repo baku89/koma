@@ -112,8 +112,6 @@ const STEPS = [
 	'extend',
 	'settle',
 	'capture',
-	'park',
-	'retract',
 ]
 
 function stepState(step: string) {

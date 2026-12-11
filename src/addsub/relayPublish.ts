@@ -103,6 +103,17 @@ export function setupAddsubRelay() {
 	})
 
 	//--------------------------------------------------------------------------
+	// A cut that ran to its end: the screens play a sound (exhibit/sound.ts).
+	// One that was stopped is not announced.
+
+	watch(
+		() => sequence.lastCut,
+		cut => {
+			if (cut?.done && project.exhibitSync) relay.publish('cut', {t: cut.t, frame: cut.frame})
+		}
+	)
+
+	//--------------------------------------------------------------------------
 	// Sequence (what the SEQUENCE and G-CODE panes show live)
 
 	watch(

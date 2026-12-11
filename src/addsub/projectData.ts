@@ -29,21 +29,17 @@ export const SEQUENCE_STEPS = [
 	'extend',
 	'settle',
 	'capture',
-	'park',
-	'retract',
 ] as const
 
 export type SequenceStep = (typeof SEQUENCE_STEPS)[number]
 
 export const SEQUENCE_STEP_LABELS: Record<SequenceStep, string> = {
 	cut: 'Cut (G-code)',
-	extend: 'Extend table to shoot position',
+	extend: 'Table to park position',
 	rig: 'Move Box Rig',
 	led: 'Set LEDs',
 	settle: 'Settle',
 	capture: 'Capture',
-	park: 'Park reference shot',
-	retract: 'Return table',
 }
 
 /**
@@ -60,12 +56,6 @@ export interface SequenceProgress {
 	done: SequenceStep[]
 	status: 'running' | 'paused' | 'stopped' | 'error' | 'done'
 	error?: string
-	/**
-	 * Mill work position before `extend` moved it to the shoot position, to
-	 * return to in `retract`. Y/Z are missing on progress saved before
-	 * 2026-10-16, when only X moved.
-	 */
-	returnPosition?: {x: number; y?: number; z?: number}
 	updatedAt: number
 }
 
@@ -126,8 +116,8 @@ export type CutTable = Record<string, Record<number, FrameCut>>
 
 export interface AddsubProjectData {
 	/**
-	 * The coordinates stored rig axes are in — plans, shot records, the park
-	 * pose: the rig's work coordinates (G54), what people read and type. A
+	 * The coordinates stored rig axes are in — plans, shot records: the
+	 * rig's work coordinates (G54), what people read and type. A
 	 * file without this holds machine coordinates (before 2026-10-02) and is
 	 * converted when it is opened.
 	 */
@@ -141,14 +131,8 @@ export interface AddsubProjectData {
 	rigRebase?: boolean
 	/** previz frame number = timeline frame + this offset. */
 	previzFrameOffset: number
-	/** Rig axes for the park reference frame (work coords). null = none. */
-	parkPose: AxesPosition | null
-	/** Layer (id) park reference shots go to. null = create "Park" on first use. */
-	parkLayerId: string | null
 	/** The point (work coords, mm) the "aim camera" command last aimed at. */
 	aimTarget: [number, number, number]
-	/** Whether to take a park reference shot every frame. */
-	takeParkShot: boolean
 	/**
 	 * ms to wait after the rig stops before capturing — always waited in full.
 	 * §2 step 6
@@ -171,7 +155,7 @@ export interface AddsubProjectData {
 	 * The rig's distortion: the poses trued up by eye against the marker and
 	 * the correction fitted to them (rigDistortion.ts). Plans and every pose
 	 * koma computes are in the corrected ("Calibrated") frame; shot records
-	 * and the park pose stay in the controller's work coordinates.
+	 * stay in the controller's work coordinates.
 	 */
 	rigDistortion: RigDistortion
 	/** The lens's focus ↔ distance ↔ field-of-view table (lens.ts). */
@@ -229,6 +213,13 @@ export interface AddsubProjectData {
 	 * run to the end (shoot condition). Off for dry runs without the mill.
 	 */
 	requireCut: boolean
+	/**
+	 * While a cut runs, turn the camera to the spindle (and focus there) so
+	 * the live view shows the cutting; `returnSec` before the estimated end
+	 * it goes back to the pose it had, to be still again by the shot. Absent
+	 * = off.
+	 */
+	cutView?: {enabled: boolean; returnSec: number}
 	/** Rapid rate (mm/min) assumed by the cut time estimate. */
 	millRapidFeed: number
 }
@@ -236,10 +227,7 @@ export interface AddsubProjectData {
 export const DEFAULT_ADDSUB_DATA: AddsubProjectData = {
 	rigStorage: 'work',
 	previzFrameOffset: 0,
-	parkPose: null,
-	parkLayerId: null,
 	aimTarget: [0, 0, 0],
-	takeParkShot: false,
 	settleMs: 2000,
 	settleStill: true,
 	settleMaxMs: 20000,
@@ -371,6 +359,10 @@ export function migrateAddsubData(
 		'millFeed',
 		'ledOptional',
 		'cutSetsWorkOffset',
+		// 2026-12-11: no park reference shots (the mill re-homes exactly).
+		'parkPose',
+		'parkLayerId',
+		'takeParkShot',
 	]) {
 		delete legacy[key]
 	}
@@ -410,9 +402,9 @@ export function migrateAddsubData(
 //------------------------------------------------------------------------------
 // Stored rig axes
 
-/** What carries stored rig axes: plans, shot records, the park pose. */
+/** What carries stored rig axes: plans and shot records. */
 export interface RigAxesHolder {
-	addsub: Pick<AddsubProjectData, 'plan' | 'parkPose'>
+	addsub: Pick<AddsubProjectData, 'plan'>
 	komas: (
 		| {
 				shots: (ShotMachineData | null | undefined)[]
@@ -426,7 +418,7 @@ export interface RigAxesHolder {
 
 /**
  * Add `delta` (per axis) to every stored set of rig axes, in place: every
- * plan, every shot record (live, backup, trash) and the park pose. Returns
+ * plan and every shot record (live, backup, trash). Returns
  * how many sets there were.
  */
 export function shiftStoredRigAxes(project: RigAxesHolder, delta: AxesPosition): number {
@@ -448,6 +440,5 @@ export function shiftStoredRigAxes(project: RigAxesHolder, delta: AxesPosition):
 		for (const shot of koma?.backupShots ?? []) shift(shot?.rig)
 	}
 	for (const t of project.trash ?? []) shift(t.shot.rig)
-	shift(project.addsub.parkPose)
 	return count
 }

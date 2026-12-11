@@ -16,7 +16,9 @@ import {notifyError} from '@/utils/notify'
 
 import TitleBarAuxConnection from './TitleBarAuxConnection.vue'
 import TitleBarCameraConnection from './TitleBarCameraConnection.vue'
+import TitleBarDialConnection from './TitleBarDialConnection.vue'
 import TitleBarInbox from './TitleBarInbox.vue'
+import TitleBarJobs from './TitleBarJobs.vue'
 import TitleBarMachineConnection from './TitleBarMachineConnection.vue'
 import TitleBarRelayConnection from './TitleBarRelayConnection.vue'
 
@@ -56,9 +58,9 @@ const cutLabel = computed(() => {
 	const p = cutProgress.value
 	if (p) {
 		const eta = p.remainingMs === null ? '' : ` · −${formatDuration(p.remainingMs)}`
-		return `#${p.frame} ${Math.round(p.fraction * 100)}%${eta}`
+		return `${p.frame}F ${Math.round(p.fraction * 100)}%${eta}`
 	}
-	return `Cut #${project.captureShot.frame}`
+	return `Cut ${project.captureShot.frame}F`
 })
 const cutTooltip = computed(() => {
 	const g = captureGcode.value
@@ -240,9 +242,11 @@ const saveStatus = computed(() => {
 			<TitleBarMachineConnection :machine="mill" />
 			<TitleBarMachineConnection :machine="rig" />
 			<TitleBarLedConnection />
+			<TitleBarDialConnection />
 			<TitleBarRelayConnection />
 			<TitleBarAuxConnection />
 			<TitleBarInbox />
+			<TitleBarJobs />
 			<Tq.InputButton
 				class="estop"
 				icon="mdi:octagon"

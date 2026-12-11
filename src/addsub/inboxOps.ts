@@ -113,6 +113,19 @@ const OPS: Record<string, InboxOpInfo> = {
 						description: 'The wall: {rgb: <base64, 3 bytes per pixel, all lines in order>} written as a led-wall record, or {file: "led-wall/….ledwall"} for a record in the project.',
 						properties: {rgb: {type: 'string'}, file: {type: 'string'}},
 					},
+					focusTarget: {
+						type: 'array',
+						items: {type: 'number'},
+						minItems: 3,
+						maxItems: 3,
+						description: 'The point this frame is focused on, world / calibrated mm [x, y, z]. Followed by the camera in the Target focus mode (through the lens table), instead of a raw `cameraConfigs.focusDistance`.',
+					},
+					post: {
+						type: 'object',
+						description: 'What post does to the frame: `roll` (degrees, the delivered camera\'s roll about its optical axis; the rig stays unrolled) and `zoom` (crop factor, e.g. 1.9). Shown by the Preview and the export.',
+						properties: {roll: {type: 'number'}, zoom: {type: 'number', minimum: 1}},
+						additionalProperties: false,
+					},
 					note: {type: 'string'},
 				},
 				additionalProperties: false,
@@ -283,8 +296,8 @@ export function setupAddsubInbox() {
 		if (!input || typeof input !== 'object' || Array.isArray(input)) {
 			throw new Error('"plan" must be an object')
 		}
-		if (!input.rig && !input.camera && !input.cameraConfigs && !input.led) {
-			throw new Error('"plan" needs rig, camera, cameraConfigs or led')
+		if (!input.rig && !input.camera && !input.cameraConfigs && !input.led && !input.post && !input.focusTarget) {
+			throw new Error('"plan" needs rig, camera, cameraConfigs, led, post or focusTarget')
 		}
 		const plan: FramePlan = {}
 		if (input.camera) {
@@ -313,6 +326,19 @@ export function setupAddsubInbox() {
 			plan.cameraConfigs = {...input.cameraConfigs}
 		}
 		if (input.led) plan.led = await planLed(input.led)
+		if (input.focusTarget !== undefined) {
+			const p = input.focusTarget as unknown[]
+			if (!Array.isArray(p) || p.length !== 3 || !p.every(v => typeof v === 'number' && Number.isFinite(v))) {
+				throw new Error('plan.focusTarget must be [x, y, z] in mm')
+			}
+			plan.focusTarget = [p[0], p[1], p[2]] as [number, number, number]
+		}
+		if (input.post) {
+			const {roll, zoom} = input.post as Record<string, unknown>
+			if (roll !== undefined && (typeof roll !== 'number' || !Number.isFinite(roll))) throw new Error('plan.post.roll must be a number (degrees)')
+			if (zoom !== undefined && (typeof zoom !== 'number' || !(zoom >= 1) || zoom > 20)) throw new Error('plan.post.zoom must be a number, 1 to 20')
+			plan.post = {...(roll === undefined ? {} : {roll}), ...(zoom === undefined ? {} : {zoom})}
+		}
 		if (typeof input.note === 'string') plan.note = input.note
 		const previous = planFor(project, frame, layer)
 		if (previous && !ctx.overwrite) {

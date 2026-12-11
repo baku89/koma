@@ -16,7 +16,7 @@
 import {useDebounceFn, useThrottleFn} from '@vueuse/core'
 import {quat, vec3} from 'linearly'
 import {defineStore} from 'pinia'
-import {computed, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 
 import {useCameraStore} from '@/stores/camera'
 import {useProjectStore} from '@/stores/project'
@@ -32,6 +32,7 @@ import {
 	lensDistanceRange,
 	parseLensSheet,
 } from '../lens'
+import {effectivePlanFor} from '../plan'
 import {useRigStore} from './machines'
 import {useRigWorkStore} from './rigWork'
 
@@ -110,7 +111,20 @@ export const useLensStore = defineStore('addsub:lens', () => {
 		set: (v: FocusMode) => (project.addsub.focus.mode = v),
 	})
 	/** Auto focus (the `target` mode) is on. */
-	const auto = computed(() => mode.value === 'target')
+	const auto = computed(() => mode.value === 'target' || watchTarget.value !== null)
+
+	/** The capture frame's planned focus point (plan.focusTarget), if it has one. */
+	const plannedTarget = computed(() => {
+		const {frame, layer} = project.captureShot
+		return effectivePlanFor(project, frame, layer)?.plan.focusTarget ?? null
+	})
+	/**
+	 * A point to focus on for the moment, whatever the mode and the plan (the
+	 * sequence's cut view: the spindle while a cut runs). null = none.
+	 */
+	const watchTarget = ref<vec3 | null>(null)
+	/** What Target mode focuses on: the capture frame's planned point, else the panel's. */
+	const target = computed<vec3>(() => watchTarget.value ?? plannedTarget.value ?? project.addsub.focus.target)
 
 	/**
 	 * Distance from the rotation centre to the focus target along the optical
@@ -129,7 +143,7 @@ export const useLensStore = defineStore('addsub:lens', () => {
 		const pose = workAxesToCameraPose(w, cal)
 		const forward = vec3.transformQuat([0, 0, -1], pose.rotation as quat)
 		const centre: vec3 = [w.x ?? 0, w.y ?? 0, w.z ?? 0]
-		return distanceAlongAxis(centre, forward, project.addsub.focus.target)
+		return distanceAlongAxis(centre, forward, target.value)
 	})
 
 	/** Normalised focus that auto focus wants right now (null = can't tell). */
@@ -243,6 +257,9 @@ export const useLensStore = defineStore('addsub:lens', () => {
 		setFocusMm,
 		mode,
 		auto,
+		target,
+		watchTarget,
+		plannedTarget,
 		targetDistance,
 		autoNormalized,
 		autoOutOfRange,

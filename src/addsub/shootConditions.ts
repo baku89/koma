@@ -33,6 +33,7 @@ export function setupAddsubShootAlerts() {
 		return [
 			...sequence.cutAlerts(frame, layer),
 			...sequence.planAlerts(frame, layer),
+			...sequence.pauseAlerts(frame),
 			...lens.alerts(),
 		]
 	})

@@ -46,6 +46,11 @@ const point = (direction: string, radius = 400, variant: {pan?: number; roll?: n
 	})[0]
 
 describe('points', () => {
+	it('adds the top-only radii to the straight-down direction alone', () => {
+		const pts = distortionPoints({radii: [300], topRadii: [300, 450], directions: ['front', 'top'], topPans: [0, 90], rolls: [0]})
+		expect(pts.map(p => p.id)).toEqual(['front@300', 'top@300', 'top@300/b90', 'top@450', 'top@450/b90'])
+	})
+
 	it('are every chosen direction at every radius, keyed direction@radius', () => {
 		const pts = distortionPoints({radii: [400, 250], directions: ['front', 'top'], topPans: [0], rolls: [0]})
 		expect(pts.map(p => p.id)).toEqual(['front@400', 'top@400', 'front@250', 'top@250'])

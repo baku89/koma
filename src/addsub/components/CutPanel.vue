@@ -140,7 +140,7 @@ async function applyPreset(preset: CutPreset) {
 }
 
 function presetHint(preset: CutPreset): string {
-	const parts = [`Attach to frame ${frame.value}`]
+	const parts = [`Attach to ${frame.value}F`]
 	if (preset.lines) parts.push(`${preset.lines} lines`)
 	if (preset.estimatedSec) parts.push(`~${formatDuration(preset.estimatedSec * 1000)}`)
 	return parts.join(' · ')
@@ -163,7 +163,7 @@ function pickWithInput(): Promise<File[]> {
 	<Tq.ParameterGroup name="addsub.cut" label="Cut" icon="mdi:saw-blade">
 		<template #headingRight>
 			<span class="state tq-font-numeric" :class="{mute: !gcode, todo: gcode && !done && !cuttingThis}">
-				#{{ frame }} · {{ stateText }}
+				{{ frame }}F · {{ stateText }}
 			</span>
 		</template>
 
@@ -283,18 +283,39 @@ function pickWithInput(): Promise<File[]> {
 					@click="sequence.stop()"
 				/>
 			</div>
-			<div v-if="cuttingThis && progress" class="progress">
-				<div class="bar"><div class="fill" :style="{width: `${progress.fraction * 100}%`}" /></div>
-				<div class="row small tq-font-numeric">
-					<span>{{ progress.sent }} / {{ progress.total }}</span>
-					<span>{{ formatDuration(progress.elapsedMs) }}</span>
+			<Tq.Progress v-if="cuttingThis && progress" :value="progress.fraction">
+				{{ progress.sent }} / {{ progress.total }}
+				<template #right>
+					{{ formatDuration(progress.elapsedMs) }}
 					<span v-if="progress.remainingMs !== null" class="mute">−{{ formatDuration(progress.remainingMs) }}</span>
-				</div>
-			</div>
+				</template>
+			</Tq.Progress>
 		</Tq.Parameter>
 
 		<Tq.Parameter label="Require" icon="mdi:shield-check-outline" hint="Refuse the shutter while the capture frame's G-code has not run to the end (shoot condition). Turn off for dry runs without the mill.">
 			<Tq.InputSwitch v-model="project.addsub.requireCut" />
+		</Tq.Parameter>
+
+		<Tq.Parameter
+			label="Watch"
+			icon="mdi:eye-outline"
+			hint="While a cut runs, turn the camera (tilt / pan only) to the spindle and focus there, so the live view shows the cutting. It turns back this many seconds before the estimated end; after a stop it stays where it is."
+		>
+			<div class="row">
+				<Tq.InputSwitch
+					:modelValue="project.addsub.cutView?.enabled ?? false"
+					@update:modelValue="project.addsub.cutView = {returnSec: 30, ...project.addsub.cutView, enabled: $event}"
+				/>
+				<Tq.InputNumber
+					v-if="project.addsub.cutView?.enabled"
+					:modelValue="project.addsub.cutView.returnSec"
+					:min="0"
+					:max="3600"
+					:step="1"
+					suffix=" s"
+					@update:modelValue="project.addsub.cutView = {...project.addsub.cutView!, returnSec: $event}"
+				/>
+			</div>
 		</Tq.Parameter>
 
 		<Tq.Parameter label="Mill time" icon="mdi:timer-outline" hint="Total time the mill has spent on this project's recorded cuts">
@@ -311,14 +332,10 @@ function pickWithInput(): Promise<File[]> {
 	min-height var(--tq-input-height)
 	flex-wrap wrap
 
-.small
-	font-size 0.85em
-
 .mute
 	color var(--tq-color-text-mute)
 
 .state
-	font-size 0.85em
 	color var(--tq-color-text-mute)
 
 	&.todo
@@ -374,20 +391,4 @@ function pickWithInput(): Promise<File[]> {
 
 .bad
 	color var(--tq-color-rec)
-
-.progress
-	display flex
-	flex-direction column
-	gap 2px
-
-	.bar
-		height 4px
-		border-radius 2px
-		background var(--tq-color-input)
-		overflow hidden
-
-		.fill
-			height 100%
-			background var(--tq-color-accent)
-			transition width 0.3s linear
 </style>

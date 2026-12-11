@@ -5,7 +5,7 @@
  * Record / clear, and what the fitted correction amounts to where the rig is.
  */
 import {useTweeq} from 'tweeq'
-import {computed} from 'vue'
+import {computed, reactive} from 'vue'
 
 import {useProjectStore} from '@/stores/project'
 import {ask, notifyError} from '@/utils/notify'
@@ -59,9 +59,22 @@ const fieldText = computed(() => {
 	return `${f.count} point${f.count === 1 ? '' : 's'} · ${kind}${fit}`
 })
 
-const radiiText = computed(() => data.value.radii.join(', '))
-const topPansText = computed(() => data.value.topPans.join(', '))
-const rollsText = computed(() => data.value.rolls.join(', '))
+// Tq.InputString's `confirm` carries no value: what was typed arrives through
+// `update:modelValue`, is held here, and is committed on confirm (Enter / blur).
+const drafts = reactive<{radii?: string; topRadii?: string; topPans?: string; rolls?: string}>({})
+
+const radiiText = computed(() => drafts.radii ?? data.value.radii.join(', '))
+const topRadiiText = computed(() => drafts.topRadii ?? (data.value.topRadii ?? []).join(', '))
+const topPansText = computed(() => drafts.topPans ?? data.value.topPans.join(', '))
+const rollsText = computed(() => drafts.rolls ?? data.value.rolls.join(', '))
+
+function commitList(key: 'radii' | 'topRadii' | 'topPans' | 'rolls', set: (text: string) => void) {
+	const text = drafts[key]
+	if (text === undefined) return
+	set(text)
+	// Back to the stored list (normalised, or unchanged if nothing parsed).
+	drafts[key] = undefined
+}
 
 const panHint = computed(() =>
 	data.value.radii.length >= 2 || data.value.topPans.some(p => p !== 0)
@@ -72,6 +85,24 @@ const panHint = computed(() =>
 async function go(id: string) {
 	try {
 		await distortion.goTo(id)
+	} catch (e) {
+		notifyError(e)
+	}
+}
+
+/**
+ * The workpiece moved sideways: re-record the active point and move every
+ * other recorded point by the same change in X / Z.
+ */
+async function recentre() {
+	const id = distortion.activePointId
+	if (!id) return
+	const ok = await ask(`Records ${id} where the rig is now, and moves every other recorded point by the same change in X / Z.`, {
+		title: 'Re-centre the points?',
+	})
+	if (!ok) return
+	try {
+		distortion.recordAndShift(id)
 	} catch (e) {
 		notifyError(e)
 	}
@@ -135,7 +166,27 @@ async function clearAll() {
 				description: `Comma-separated; every direction below is calibrated at each. ${panHint}`,
 			}"
 		>
-			<Tq.InputString :modelValue="radiiText" font="numeric" @confirm="distortion.setRadii($event ?? '')" />
+			<Tq.InputString
+				:modelValue="radiiText"
+				font="numeric"
+				@update:modelValue="drafts.radii = $event"
+				@confirm="commitList('radii', distortion.setRadii)"
+			/>
+		</Tq.Parameter>
+		<Tq.Parameter
+			label="Top radii"
+			icon="mdi:arrow-collapse-up"
+			:hint="{
+				title: 'Extra distances (mm) for the straight-down point only',
+				description: 'The same spot from higher up. If the picture\'s centre drifts as the camera rises, the vertical axis leans; these points let the fit see it without repeating every direction at another radius. E.g. 400, 500. Empty: none.',
+			}"
+		>
+			<Tq.InputString
+				:modelValue="topRadiiText"
+				font="numeric"
+				@update:modelValue="drafts.topRadii = $event"
+				@confirm="commitList('topRadii', distortion.setTopRadii)"
+			/>
 		</Tq.Parameter>
 		<Tq.Parameter
 			label="Top pans"
@@ -145,7 +196,12 @@ async function clearAll() {
 				description: 'Looking straight down, the pan only turns the picture, so the same spot is calibrated at each of these — the cleanest way to see a pan-axis error. E.g. 0, 90, −90.',
 			}"
 		>
-			<Tq.InputString :modelValue="topPansText" font="numeric" @confirm="distortion.setTopPans($event ?? '')" />
+			<Tq.InputString
+				:modelValue="topPansText"
+				font="numeric"
+				@update:modelValue="drafts.topPans = $event"
+				@confirm="commitList('topPans', distortion.setTopPans)"
+			/>
 		</Tq.Parameter>
 		<Tq.Parameter
 			label="Rolls"
@@ -155,7 +211,12 @@ async function clearAll() {
 				description: 'Every other direction is calibrated at each of these rolls. A roll axis that misses the pupil swings the picture with the roll; the fit takes that out (with the pan it turns with) once rolled points exist. E.g. 0, 90, −45.',
 			}"
 		>
-			<Tq.InputString :modelValue="rollsText" font="numeric" @confirm="distortion.setRolls($event ?? '')" />
+			<Tq.InputString
+				:modelValue="rollsText"
+				font="numeric"
+				@update:modelValue="drafts.rolls = $event"
+				@confirm="commitList('rolls', distortion.setRolls)"
+			/>
 		</Tq.Parameter>
 		<Tq.Parameter
 			label="Directions"
@@ -263,6 +324,18 @@ async function clearAll() {
 			<div class="row">
 				<span class="mute status-text">{{ distortion.message }}</span>
 				<Tq.InputButton
+					v-if="recorded > 0 && distortion.activePointId && data.samples[distortion.activePointId]"
+					label="Re-centre"
+					icon="mdi:arrow-all"
+					subtle
+					:disabled="!rig.connected || rig.mpos.x === undefined"
+					:tooltip="{
+						title: 'The workpiece sits somewhere else',
+						description: 'After Go on a point (the straight-down one is the natural choice) and jogging X / Z until the marker is centred again: records that point, and moves every other recorded point by the same change in X / Z.',
+					}"
+					@click="recentre"
+				/>
+				<Tq.InputButton
 					v-if="recorded > 0"
 					label="Clear all"
 					icon="mdi:delete-outline"
@@ -286,7 +359,6 @@ async function clearAll() {
 
 .mute
 	color var(--tq-color-text-mute)
-	font-size 0.85em
 
 .directions
 	display flex
@@ -315,7 +387,6 @@ async function clearAll() {
 	overflow hidden
 	text-overflow ellipsis
 	white-space nowrap
-	font-size 0.85em
 
 	&.none
 		color var(--tq-color-text-mute)
@@ -323,6 +394,4 @@ async function clearAll() {
 	&.stale
 		color var(--tq-color-warning)
 
-.stale-note
-	font-size 0.9em
 </style>

@@ -271,7 +271,6 @@ const tableLines = computed(() =>
 
 .note
 	margin-top 2px
-	font-size 0.85em
 	color var(--tq-color-text-mute)
 
 .error
@@ -282,7 +281,6 @@ const tableLines = computed(() =>
 .error-text
 	flex 1
 	color var(--tq-color-text-mute)
-	font-size 0.85em
 	white-space pre-wrap
 
 .table

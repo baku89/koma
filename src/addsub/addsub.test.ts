@@ -411,7 +411,6 @@ describe('stored rig axes', () => {
 				rotaryZero: {a: 0, b: 90, c: 0},
 			},
 			plan: {main: {3: {rig: {x: -90, y: -550.5}}, 4: {cameraConfigs: {iso: 100}}}},
-			parkPose: {x: 0, y: -100, z: 0, a: 0, b: 90, c: 0},
 		},
 		komas: [
 			{shots: [{rig: {x: -123.456, y: -550.5, z: 320, a: -86.019, b: 12.5, c: 0}}, null]},
@@ -468,7 +467,6 @@ describe('stored rig axes', () => {
 		expect(p.komas[0]!.shots[0]!.rig).toEqual({x: -23.456, y: -50.5, z: 320, a: -86.019, b: -77.5, c: 0})
 		expect(p.komas[1]!.backupShots![0].rig).toEqual({x: 101, y: 502, z: 3})
 		expect(p.trash[0].shot.rig).toEqual({x: 0, y: 0, z: 0})
-		expect(p.addsub.parkPose).toEqual({x: 100, y: 400, z: 0, a: 0, b: 0, c: 0})
 		// Already in work coordinates: left alone.
 		migrateAddsubData(p)
 		expect(p.addsub.plan.main[3].rig).toEqual({x: 10, y: -50.5})

@@ -1063,7 +1063,7 @@ const fmt = (v: number | undefined, d = 1) => (v === undefined ? '—' : v.toFix
 			</div>
 			<div v-if="toolpathTarget" class="block">
 				<div class="head">
-					<span class="name">Cut #{{ toolpathTarget.frame }}</span>
+					<span class="name">Cut {{ toolpathTarget.frame }}F</span>
 					<InputButton
 						class="focus"
 						ghost

@@ -21,6 +21,7 @@ import SequencePanel from '@/addsub/components/SequencePanel.vue'
 import {setupDistortionReticle} from '@/addsub/distortionReticle'
 import {setupAddsubInbox} from '@/addsub/inboxOps'
 import {linearRigPlan, setPlan} from '@/addsub/plan'
+import {setupAddsubPost} from '@/addsub/postPlan'
 import {setupAddsubRelay} from '@/addsub/relayPublish'
 import {setupAddsubShootAlerts} from '@/addsub/shootConditions'
 import {useHoudiniStore} from '@/addsub/stores/houdini'
@@ -36,14 +37,18 @@ import {useCameraStore} from '@/stores/camera'
 import {useCncStore} from '@/stores/cnc'
 import {useDmxStore} from '@/stores/dmx'
 import {useInboxStore} from '@/stores/inbox'
+import {useJobsStore} from '@/stores/jobs'
 import type {MachineFrame} from '@/stores/machine'
 import {useOscStore} from '@/stores/osc'
+import {usePostTransformStore} from '@/stores/postTransform'
 import {Shot, useProjectStore} from '@/stores/project'
 import {setupProjectInbox} from '@/stores/projectInboxOps'
 import {setupProjectTools} from '@/stores/projectTools'
+import {useRelayStore} from '@/stores/relay'
 import {useShootAlertsStore} from '@/stores/shootAlerts'
 import {useTimelineStore} from '@/stores/timeline'
 import {useTimerStore} from '@/stores/timer'
+import {registerTool} from '@/stores/tools'
 import {useToolsStore} from '@/stores/tools'
 import {useTrackerStore} from '@/stores/tracker'
 import {useViewportStore} from '@/stores/viewport'
@@ -58,12 +63,9 @@ import {
 } from '@/utils'
 import {nativeAssetPath, resolveBlob} from '@/utils/assets'
 import {resetExifOrientation} from '@/utils/exif'
-import {
-	type ExportFrame,
-	exportFramesToMp4,
-	exportVideoFilename,
-	saveBlobAs,
-} from '@/utils/exportVideo'
+import {cutAudio, exportVideoFilename, pickSaveTarget} from '@/utils/exportVideo'
+import type {WorkerExportFrame} from '@/utils/exportVideo.worker'
+import {exportFramesInWorker} from '@/utils/exportVideoWorker'
 import {fitH264Size} from '@/utils/mp4'
 import {ask, notify, notifyError} from '@/utils/notify'
 import {
@@ -93,6 +95,7 @@ const Tq = useTweeq()
 const viewport = useViewportStore()
 const timeline = useTimelineStore()
 const project = useProjectStore()
+const postTransform = usePostTransformStore()
 const camera = useCameraStore()
 const cnc = useCncStore()
 const osc = useOscStore()
@@ -100,6 +103,7 @@ const dmx = useDmxStore()
 const timer = useTimerStore()
 const tracker = useTrackerStore()
 const shootAlerts = useShootAlertsStore()
+const relay = useRelayStore()
 const mill = useMillStore()
 const rig = useRigStore()
 const rigWork = useRigWorkStore()
@@ -127,6 +131,7 @@ const sequence = useSequenceStore()
 setupAddsubRelay()
 setupAddsubShootAlerts()
 setupDistortionReticle()
+setupAddsubPost()
 // The tools koma offers over the aux bridge (stores/tools.ts; Claude Code's
 // MCP server): the inbox ops change an open project without fighting its
 // autosave (stores/inbox.ts), the read tools describe it.
@@ -135,6 +140,7 @@ setupAddsubInbox()
 setupProjectTools()
 setupAddsubTools()
 useInboxStore()
+const jobs = useJobsStore()
 useToolsStore()
 
 // A file dropped anywhere but on a timeline cell would navigate the tab to
@@ -149,7 +155,9 @@ useHoudiniStore()
 // after a frame edit) or there are still-unsaved changes — interrupting a
 // re-sequence can leave the folder half-renamed.
 useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
-	if (project.isSaving || project.dirty) {
+	// A reload closes the serial ports: a G-code stream stops where it is,
+	// with the spindle as the last line left it.
+	if (project.isSaving || project.dirty || mill.busy || rig.busy) {
 		e.preventDefault()
 		e.returnValue = ''
 	}
@@ -356,8 +364,8 @@ const {fn: shoot} = preventConcurrentExecution(
 
 			await playSound('sound/Onoma-Negative07-4(Low-Short).mp3')
 
-			for (const msg of shootAlerts.alerts) {
-				speak(msg)
+			for (const alert of shootAlerts.blocking) {
+				speak(alert.message)
 			}
 
 			throw new Error('Cannot shoot')
@@ -400,6 +408,8 @@ const {fn: shoot} = preventConcurrentExecution(
 			}
 
 			playSound('sound/Camera-Phone03-1.mp3')
+			// The exhibit's screens play the same sound (exhibit/sound.ts).
+			if (project.exhibitSync) relay.publish('shot', {t: Date.now()})
 			const captureDate = new Date().getTime()
 
 			const cameraConfigs = await tethr.exportConfigs()
@@ -565,9 +575,39 @@ function placeShotAndAdvance(newShot: Shot) {
 	viewport.setCurrentLayer(project.captureShot.layer)
 }
 
-// The shot sequence (addsub) drives the shutter through this. A main capture
-// lands at the capture slot and advances like a manual shot; a park reference
-// shot goes to the park layer of the frame just shot without moving the cursor.
+// The shot sequence (addsub) drives the shutter through this: the capture
+// lands at the capture slot and advances like a manual shot.
+// The shutter as a tool (2026-12-11: calibration runs driven from outside).
+// Same as the shoot action, into the capture slot, which then advances; the
+// automatic move / cut that follows a hand-pressed shutter is left out.
+registerTool({
+	name: 'shoot',
+	description:
+		'RELEASES THE SHUTTER: one shot into the capture slot (see get_project), which then advances, as the shoot key does. Stopped by the shoot alerts unless `force`. Returns the shot\'s frame, layer, file and what it recorded (rig axes, camera configs).',
+	inputSchema: {
+		type: 'object',
+		properties: {force: {type: 'boolean', description: 'Shoot even with shoot alerts showing.'}},
+		additionalProperties: false,
+	},
+	execute: async args => {
+		// Never in the middle of a sequence or a cut, forced or not: the
+		// sequence shoots by itself, and a cut is not to be disturbed.
+		if (sequence.running) throw new Error('the shot sequence is running')
+		if (sequence.cutting) throw new Error(`frame ${sequence.cutting.frame} is being cut`)
+		const {frame, layer} = project.captureShot
+		const shot = await shoot(args.force === true)
+		placeShotAndAdvance(shot)
+		await project.flushSave()
+		return {
+			frame,
+			layer: project.layers[layer]?.id,
+			jpg: frameAssetPath(project, layer, frame, 'jpg'),
+			rig: (shot as any).rig,
+			cameraConfigs: shot.cameraConfigs,
+		}
+	},
+})
+
 sequence.registerCapture(async (req: CaptureRequest) => {
 	if (req.cameraConfigs && camera.tethr) {
 		// Only the exposure-related subset (same rule as "apply exposure from").
@@ -578,22 +618,6 @@ sequence.registerCapture(async (req: CaptureRequest) => {
 				.map(name => [name, configs[name]])
 		)
 		if (Object.keys(subset).length) await camera.tethr.importConfigs(subset as any)
-	}
-	if (req.kind === 'park') {
-		const saved = {...project.captureShot}
-		project.$patch({captureShot: {frame: req.frame, layer: req.layer}})
-		viewport.setCurrentFrame(req.frame)
-		viewport.setCurrentLayer(req.layer)
-		try {
-			const shot = await shoot()
-			project.setShot(req.frame, req.layer, shot)
-			project.saveNow()
-		} finally {
-			project.$patch({captureShot: saved})
-			viewport.setCurrentFrame(saved.frame)
-			viewport.setCurrentLayer(saved.layer)
-		}
-		return
 	}
 	if (project.captureShot.frame !== req.frame || project.captureShot.layer !== req.layer) {
 		project.$patch({captureShot: {frame: req.frame, layer: req.layer}})
@@ -832,14 +856,20 @@ Tq.actions.register([
 					const last = Math.max(0, project.allKomas.length - 1)
 					const sel = viewport.selectedRange
 					const [from0, to0] = sel && sel[1] > sel[0] ? sel : project.previewRange
+					const hasAudio = !!project.audio?.src
 					const result = await Tq.modal.prompt(
-						{from: from0, to: to0, fps: project.fps, hiRes: false},
+						{from: from0, to: to0, fps: project.fps, hiRes: true, crop: true, audio: hasAudio},
 						{
 							from: {type: 'number', min: 0, max: last, step: 1},
 							to: {type: 'number', min: 0, max: last, step: 1},
 							fps: {type: 'number', min: 1, max: 120, step: 1},
 							// (no `label`: InputComplex hands it to the switch too, so it'd show twice)
 							hiRes: {type: 'boolean'},
+							// The Preview Zoom crop and each frame's post roll / zoom
+							// (stores/postTransform.ts); off = the whole captured picture.
+							crop: {type: 'boolean'},
+							// The project's sound under the range (nothing without one).
+							audio: {type: 'boolean'},
 						},
 						{title: 'Export MP4'}
 					)
@@ -847,19 +877,27 @@ Tq.actions.register([
 					const from = Math.min(result.from, result.to)
 					const to = Math.max(result.from, result.to)
 					const fps = Math.max(1, Math.round(result.fps))
+					// Where to save, asked now: after the encode the click that
+					// confirmed this dialog is too old for a file picker.
+					const save = await pickSaveTarget(exportVideoFilename(project.name, from, to, fps))
+					if (!save) return
 					const layers = project.compositeLayers(viewport.currentLayer)
 
-					const frames: ExportFrame[] = []
+					const frames: WorkerExportFrame[] = []
 					for (let f = from; f <= to; f++) {
 						frames.push({
 							layers: layers.map(layer => {
 								const shot = project.shot(f, layer)
-								const id = result.hiRes ? shot?.jpg : shot?.lv
+								const {opacity, mixBlendMode, transform} = project.layerView(layer)
 								return {
-									blob: () => resolveBlob(id),
-									...project.layerView(layer),
+									key: (result.hiRes ? shot?.jpg : shot?.lv) ?? null,
+									opacity,
+									mixBlendMode,
+									// A plain copy: this goes to a worker.
+									transform: transform ? {...transform} : undefined,
 								}
 							}),
+							post: result.crop ? {...postTransform.at(f, {always: true})} : undefined,
 						})
 					}
 
@@ -870,39 +908,63 @@ Tq.actions.register([
 					let [width, height] = project.resolution
 					if (result.hiRes) {
 						for (const fr of frames) {
-							const b = await fr.layers[fr.layers.length - 1]?.blob()
+							const key = fr.layers[fr.layers.length - 1]?.key
+							const b = key ? await resolveBlob(key) : null
 							if (!b) continue
 							const bmp = await createImageBitmap(b)
 							;[width, height] = [bmp.width, bmp.height]
 							bmp.close()
 							break
 						}
+						// Cropped: the output is the part of the picture that is kept,
+						// at the camera's own pixels (the least zoom of the range, so
+						// no frame is enlarged), not the whole frame's size.
+						const zooms = frames.map(fr => fr.post?.zoom ?? 1).filter(z => z > 0)
+						const zoom = Math.max(1, Math.min(...zooms))
+						width = Math.round(width / zoom)
+						height = Math.round(height / zoom)
 					}
 					const fit = await fitH264Size(width, height, fps)
 					if (fit) [width, height] = fit
 
-					const title = document.title
+					// In a worker, listed in the title bar's Jobs: the tab goes on
+					// shooting and cutting meanwhile.
+					const filename = exportVideoFilename(project.name, from, to, fps)
 					try {
-						let codec = ''
-						const blob = await exportFramesToMp4(frames, {
-							fps,
-							width,
-							height,
-							onProgress: (done, total) => {
-								document.title = `Encoding ${done}/${total}… – ${title}`
-							},
-							onCodec: c => (codec = c),
+						const {blob, codec} = await jobs.run(`Export ${from}F–${to}F`, async job => {
+							// The sound under the range, in the film's own timing.
+							let audio: {sampleRate: number; channels: Float32Array[]} | undefined
+							const sound = project.audio?.src
+							if (result.audio && sound) {
+								job.detail('Reading the sound')
+								audio = await cutAudio(
+									sound,
+									(from - project.audio.startFrame) / project.fps,
+									frames.length / fps
+								)
+							}
+							const out = await exportFramesInWorker(frames, {
+								fps,
+								width,
+								height,
+								audio,
+								resolve: key => resolveBlob(key),
+								onProgress: (done, total) =>
+									job.progress(done, total, `${done} / ${total} frames · ${width}×${height}`),
+								signal: job.signal,
+							})
+							job.detail('Saving')
+							await save(out.blob)
+							return out
 						})
-						document.title = title
+						void blob
 						buzz('done')
-						await saveBlobAs(blob, exportVideoFilename(project.name, from, to, fps))
-						if (codec !== 'avc') {
+						if (codec && codec !== 'avc') {
 							notify(
-								`H.264 isn't available in this browser, so the file was written as ${codec.toUpperCase()}. Chrome plays it; QuickTime won't.`
+								`H.264 isn't available in this browser, so ${filename} was written as ${codec.toUpperCase()}. Chrome plays it; QuickTime won't.`
 							)
 						}
 					} catch (e) {
-						document.title = title
 						if (e instanceof DOMException && e.name === 'AbortError') return
 						buzz('error')
 						notifyError(`Export failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -1219,7 +1281,7 @@ Tq.actions.register([
 			},
 			{
 				id: 'sequence_run_range',
-				label: 'Sequence: Run In → Out',
+				label: 'Sequence: Run to Out-Point',
 				icon: 'mdi:ray-start-end',
 				perform: () => sequence.startRange(),
 			},
@@ -1704,9 +1766,6 @@ watchEffect(() => {
 								>
 									<Tq.ParameterGrid><SequencePanel /></Tq.ParameterGrid>
 								</Tq.PaneTab>
-								<Tq.PaneTab id="cut" label="Cut" icon="mdi:saw-blade">
-									<Tq.ParameterGrid><CutPanel /></Tq.ParameterGrid>
-								</Tq.PaneTab>
 								<Tq.PaneTab id="plan" label="Plan" icon="mdi:map-marker-path">
 									<Tq.ParameterGrid><PlanPanel /></Tq.ParameterGrid>
 								</Tq.PaneTab>
@@ -1729,7 +1788,10 @@ watchEffect(() => {
 									:label="mill.def.label"
 									:icon="mill.def.icon"
 								>
-									<Tq.ParameterGrid><MachinePanel :machine="mill" /></Tq.ParameterGrid>
+									<Tq.ParameterGrid>
+										<MachinePanel :machine="mill" />
+										<CutPanel />
+									</Tq.ParameterGrid>
 								</Tq.PaneTab>
 								<Tq.PaneTab id="led" label="LED Wall" icon="mdi:led-strip-variant">
 									<Tq.ParameterGrid><LedPanel /></Tq.ParameterGrid>

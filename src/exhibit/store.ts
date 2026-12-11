@@ -59,7 +59,6 @@ interface RawProject {
 		stack?: {layerId: string; hidden?: boolean}[]
 	}[]
 	addsub?: {
-		parkLayer?: number
 		sequence?: {
 			frame: number
 			step: string

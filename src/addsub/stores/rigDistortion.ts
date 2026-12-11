@@ -114,6 +114,11 @@ export const useRigDistortionStore = defineStore('addsub:rigDistortion', () => {
 		if (radii.length > 0) data.value.radii = radii
 	}
 
+	/** Extra heights for the straight-down point only, mm (empty = none). */
+	function setTopRadii(text: string) {
+		data.value.topRadii = parseList(text).filter(r => r > 0)
+	}
+
 	/** Pans to calibrate the straight-down point at, degrees. */
 	function setTopPans(text: string) {
 		const pans = parseList(text)
@@ -182,6 +187,38 @@ export const useRigDistortionStore = defineStore('addsub:rigDistortion', () => {
 		message.value = `${p.point.label} recorded: Δ ${d.x} ${d.y} ${d.z} mm · ${d.a} ${d.b} ${d.c}°`
 	}
 
+	/**
+	 * Move every recorded point's truth sideways by the same amount (work mm):
+	 * the workpiece sits somewhere else than when they were taken (the mill's
+	 * table came out to a slightly different place), so the same picture is
+	 * found with the camera shifted by that much. `except` is left alone.
+	 */
+	function shift(dx: number, dz: number, except?: string) {
+		const round = (v: number) => Math.round(v * 1000) / 1000
+		const next: typeof data.value.samples = {}
+		for (const [id, s] of Object.entries(data.value.samples)) {
+			if (!s) continue
+			next[id] = id === except ? s : {...s, actual: {...s.actual, x: round(s.actual.x + dx), z: round(s.actual.z + dz)}}
+		}
+		data.value.samples = next
+	}
+
+	/**
+	 * Record a point that was recorded before, and carry its change in X / Z
+	 * over to every other recorded point. Returns that change.
+	 */
+	function recordAndShift(id: string): {dx: number; dz: number} {
+		const before = data.value.samples[id]
+		if (!before) throw new Error('This point has not been recorded yet: nothing to compare with')
+		record(id)
+		const after = data.value.samples[id]!
+		const dx = after.actual.x - before.actual.x
+		const dz = after.actual.z - before.actual.z
+		shift(dx, dz, id)
+		message.value = `Re-centred on ${id}: every other point moved ΔX ${dx.toFixed(3)} · ΔZ ${dz.toFixed(3)} mm`
+		return {dx, dz}
+	}
+
 	function clear(id?: string) {
 		if (id === undefined) {
 			data.value.samples = {}
@@ -204,6 +241,9 @@ export const useRigDistortionStore = defineStore('addsub:rigDistortion', () => {
 		message,
 		nominalFor,
 		setRadii,
+		shift,
+		recordAndShift,
+		setTopRadii,
 		setTopPans,
 		setRolls,
 		setDirection,

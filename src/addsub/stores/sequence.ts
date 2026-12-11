@@ -1,7 +1,11 @@
 /**
  * The per-frame shooting sequence (ADDSUB.md §2), as a resumable step machine:
  *
- *   (rig ∥ led) → cut → extend → settle → capture → park → retract
+ *   (rig ∥ led) → cut → extend → settle → capture
+ *
+ * The mill's table stays at its park position (MILL_SHOOT_POSITION) between
+ * frames; only a cut's own G-code takes it under the spindle, and `extend`
+ * brings it back for the shot. There is no step that returns it afterwards.
  *
  * (Spindle stop and head retract are part of the CAM-generated G-code, so
  * they belong to `cut`, not to a step of their own. `rig` and `led` talk to
@@ -65,6 +69,7 @@ import {
 } from '../plan'
 import {SEQUENCE_STEPS, type SequenceProgress, type SequenceStep} from '../projectData'
 import {useLedStore} from './led'
+import {useLensStore} from './lens'
 import {useMillStore, useRigStore} from './machines'
 import {PREVIZ_DIR, usePrevizStore} from './previz'
 import {useRigWorkStore} from './rigWork'
@@ -73,12 +78,25 @@ export interface CaptureRequest {
 	/** Timeline frame being shot. */
 	frame: number
 	layer: number
-	kind: 'main' | 'park'
 	previzFrame: number
 	cameraConfigs?: Record<string, unknown>
 }
 
 export type CaptureHandler = (req: CaptureRequest) => Promise<void>
+
+/**
+ * Thrown inside a run to pause it where a "pause" marker says so: the frame's
+ * progress is kept (`paused`), and Resume goes on from the step that follows.
+ */
+class SequencePause extends Error {
+	constructor(public readonly reason: string) {
+		super(reason)
+		this.name = 'SequencePause'
+	}
+}
+
+/** A marker whose label starts with "pause" (any case): `Pause: tool change`. */
+const PAUSE_LABEL = /^\s*pause(?![a-z])\s*[:：\-–]?\s*(.*)$/i
 
 export class SequenceError extends Error {
 	constructor(
@@ -112,6 +130,8 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	 * cuts.
 	 */
 	const cutting = ref<{frame: number; layer: number; path: string} | null>(null)
+	/** The cut that ended last, whole (`done`) or stopped: for what marks the moment (the exhibit's sound). */
+	const lastCut = ref<{t: number; frame: number; done: boolean} | null>(null)
 
 	let abort: AbortController | null = null
 	let capture: CaptureHandler | null = null
@@ -311,11 +331,11 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	) {
 		if (running.value) throw new SequenceError('rig', 'Sequence is running')
 		const eff = effectivePlan(frame, layer)
-		if (!eff) throw new SequenceError('rig', `Frame ${frame}: no plan`)
+		if (!eff) throw new SequenceError('rig', `${frame}F: no plan`)
 		const {plan} = eff
 		const target = planRigTarget(plan)
 		const configs = plan.cameraConfigs
-		if (!target && !configs && !plan.led) throw new SequenceError('rig', `Frame ${frame}: plan is empty`)
+		if (!target && !configs && !plan.led) throw new SequenceError('rig', `${frame}F: plan is empty`)
 		const problems: string[] = []
 
 		// The wall first: it has nothing to wait for and lights the move.
@@ -332,7 +352,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 				problems.push('Box Rig is not connected')
 			} else {
 				rigLimitsCheck(target)
-				message.value = `Moving rig to plan for frame ${frame}${eff.kind === 'interpolated' ? ' (interpolated)' : ''}`
+				message.value = `Moving rig to plan for ${frame}F${eff.kind === 'interpolated' ? ' (interpolated)' : ''}`
 				try {
 					await rig.moveTo(target, {feed: project.addsub.rigFeed})
 					message.value = null
@@ -371,7 +391,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		const eff = effectivePlan(frame, layer)
 		if (!eff) return []
 		const out: string[] = []
-		const where = eff.kind === 'interpolated' ? `plan (interpolated ${eff.from}–${eff.to})` : 'plan'
+		const where = eff.kind === 'interpolated' ? `plan (interpolated ${eff.from}F–${eff.to}F)` : 'plan'
 		const target = planRigTarget(eff.plan)
 		if (target) {
 			if (!rig.connected) {
@@ -464,7 +484,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	async function recallRig(frame: number, layer: number, axes?: readonly Axis[]) {
 		if (running.value) throw new SequenceError('rig', 'Sequence is running')
 		const found = rigTargetForShot(frame, layer)
-		if (!found) throw new SequenceError('rig', `Frame ${frame}: no camera position recorded, and no plan`)
+		if (!found) throw new SequenceError('rig', `${frame}F: no camera position recorded, and no plan`)
 		const {target: full, source} = found
 		let target = full
 		if (axes) {
@@ -473,13 +493,13 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 				if (full[axis] !== undefined) target[axis] = full[axis]
 			}
 			if (Object.keys(target).length === 0) {
-				throw new SequenceError('rig', `Frame ${frame}: no position recorded for ${axes.join(', ').toUpperCase()}`)
+				throw new SequenceError('rig', `${frame}F: no position recorded for ${axes.join(', ').toUpperCase()}`)
 			}
 		}
 		if (!rig.connected) throw new SequenceError('rig', 'Box Rig is not connected')
 		rigLimitsCheck(target)
 		const where =
-			source === 'shot' ? `the camera position of frame ${frame}` : `the ${source} of frame ${frame} (no shot there)`
+			source === 'shot' ? `the camera position of ${frame}F` : `the ${source} of ${frame}F (no shot there)`
 		message.value = axes ? `Moving rig ${axes.join('').toUpperCase()} to ${where}` : `Moving rig to ${where}`
 		try {
 			await rig.moveTo(target, {feed: project.addsub.rigFeed})
@@ -523,6 +543,37 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	}
 
 	/**
+	 * Move the rig to an absolute position: `axes` in work coordinates as the
+	 * controller reports them (`frame` 'work', no distortion correction) or
+	 * in the calibrated frame (corrected before sending; axes left out are
+	 * filled from where the rig is, since the correction couples them). One
+	 * straight move at the rig feed, checked against the travel limits; done
+	 * when the rig is idle again.
+	 */
+	async function moveRigTo(axes: AxesPosition, opts: {frame?: 'work' | 'calibrated'; feed?: number} = {}) {
+		if (running.value) throw new SequenceError('rig', 'Sequence is running')
+		// Nothing from outside while the mill is cutting: a person is not
+		// watching the camera then.
+		if (cutting.value) throw new SequenceError('rig', `${cutting.value.frame}F is being cut`)
+		if (!rig.connected) throw new SequenceError('rig', 'Box Rig is not connected')
+		if (rig.mpos.x === undefined) throw new SequenceError('rig', 'Box Rig has not reported its position')
+		if (rig.busy) throw new SequenceError('rig', 'Box Rig is busy')
+		const target =
+			opts.frame === 'calibrated'
+				? rigWork.fromCalibrated({...rigWork.toCalibrated(rig.mpos), ...axes})
+				: rigWork.toMachine(axes)
+		rigLimitsCheck(target)
+		message.value = `Moving the rig to ${Object.entries(axes).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(' ')}`
+		try {
+			await rig.moveTo(target, {feed: opts.feed ?? project.addsub.rigFeed})
+			message.value = null
+		} catch (e) {
+			message.value = e instanceof Error ? e.message : String(e)
+			throw e
+		}
+	}
+
+	/**
 	 * The wall to put back for a cell: the pixels its shot was taken with
 	 * (recorded at capture, verbatim), else the wall its plan asks for
 	 * (Houdini's Send Plans; held from the previous key between planned
@@ -544,15 +595,15 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	 */
 	async function recallLed(frame: number, layer: number) {
 		const found = wallForShot(frame, layer)
-		if (!found) throw new SequenceError('led', `Frame ${frame}: no lighting recorded, and none planned`)
+		if (!found) throw new SequenceError('led', `${frame}F: no lighting recorded, and none planned`)
 		if (!led.connected) throw new SequenceError('led', 'LED wall is not connected')
 		led.leaveWorkLight()
 		try {
 			await led.showWallRecord(found.file)
 			message.value =
 				found.source === 'shot'
-					? `LED: lighting of frame ${frame}`
-					: `LED: planned lighting of frame ${frame} (no shot there)`
+					? `LED: lighting of ${frame}F`
+					: `LED: planned lighting of ${frame}F (no shot there)`
 		} catch (e) {
 			throw new SequenceError('led', e instanceof Error ? e.message : String(e))
 		}
@@ -704,7 +755,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	/** Attach a preset to a frame, as if its file had been dropped on the cell. */
 	async function applyCutPreset(preset: CutPreset, frame: number, layer: number): Promise<FrameCut> {
 		if (cutting.value?.frame === frame && cutting.value.layer === layer) {
-			throw new SequenceError('cut', `Frame ${frame} is being cut`)
+			throw new SequenceError('cut', `${frame}F is being cut`)
 		}
 		const root = project.directoryHandle
 		if (!root) throw new SequenceError('cut', 'Project folder is not available')
@@ -743,7 +794,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	async function runCut(frame: number, layer: number) {
 		const g = gcodeFor(frame, layer)
 		if (!g) {
-			warn(`Frame ${frame}: no G-code — skipping cut`)
+			warn(`${frame}F: no G-code — skipping cut`)
 			return
 		}
 		if (!mill.connected) throw new SequenceError('cut', 'Mill is not connected')
@@ -757,15 +808,17 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		}
 		const lines = prepareGCode(text).map(l => l.line)
 		if (lines.length === 0) {
-			warn(`Frame ${frame}: empty G-code — skipping cut`)
+			warn(`${frame}F: empty G-code — skipping cut`)
 			return
 		}
 		const stamp = gcodeStamp(g)
 		cuttingToolpath.value = await toolpathFor(g.path, stamp)
-		message.value = `Cutting frame ${frame} (${lines.length} lines)`
+		movedThisFrame = true
+		message.value = `Cutting ${frame}F (${lines.length} lines)`
 		cutting.value = {frame, layer, path: g.path}
 		const startedAt = Date.now()
 		cutStartedAt.value = startedAt
+		const viewing = cutViewStart()
 		const run: CutRun = {
 			startedAt,
 			durationMs: 0,
@@ -786,9 +839,70 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		} finally {
 			run.durationMs = Date.now() - startedAt
 			recordRun(frame, layer, g, run)
+			lastCut.value = {t: Date.now(), frame, done: run.done}
 			cutting.value = null
 			cutStartedAt.value = null
 			cuttingToolpath.value = null
+		}
+		// Only after a cut that ran to its end: nothing moves after a stop.
+		await viewing
+		await cutViewEnd()
+	}
+
+	//--------------------------------------------------------------------------
+	// Cut view: the camera looks at the spindle while the mill cuts
+	// (project.addsub.cutView), for the live view on the exhibition's screen.
+
+	/** The rig's machine pose to go back to (null = not looking at the cut). */
+	let cutViewHome: AxesPosition | null = null
+
+	/**
+	 * Where the cutting happens, world mm: the spindle does not move in X / Y
+	 * (the table does), and the block is at the world origin when the table
+	 * is at the shooting position, so the spindle's axis is that work
+	 * position seen from the origin; the height is the file's deepest cut.
+	 */
+	function cutViewTarget(): [number, number, number] | null {
+		const tp = cuttingToolpath.value
+		if (!tp) return null
+		let depth = Infinity
+		// Three.js axes: mill X, mill Z, −mill Y.
+		for (let i = 1; i < tp.positions.length; i += 3) depth = Math.min(depth, tp.positions[i])
+		if (!Number.isFinite(depth)) return null
+		// The spindle does not move in X / Y (the table does): in the block's
+		// frame it is where the tool reads, in work coordinates, with the table
+		// at the shoot position.
+		const wco = mill.wco ?? {}
+		return [MILL_SHOOT_POSITION.y - (wco.y ?? 0), depth, MILL_SHOOT_POSITION.x - (wco.x ?? 0)]
+	}
+
+	async function cutViewStart() {
+		try {
+			if (!project.addsub.cutView?.enabled) return
+			if (!rig.connected || rig.mpos.x === undefined || rig.busy || rig.state !== 'Idle') return
+			const target = cutViewTarget()
+			if (!target) return
+			const aim = rigWork.onTruePose(axes => aimRigAxes(axes, target, project.addsub.calibration) ?? {})
+			if (!aim || aim.a === undefined) return
+			rigLimitsCheck(aim)
+			cutViewHome = {a: rig.mpos.a, b: rig.mpos.b}
+			useLensStore().watchTarget = target
+			await rig.moveTo(aim, {feed: project.addsub.rigFeed})
+		} catch (e) {
+			warn(`Cut view: ${e instanceof Error ? e.message : String(e)}`)
+		}
+	}
+
+	/** Back to the pose the camera had (no move after a stop: the pose is only forgotten). */
+	async function cutViewEnd() {
+		const home = cutViewHome
+		if (!home) return
+		cutViewHome = null
+		useLensStore().watchTarget = null
+		try {
+			if (rig.connected && !stopRequested.value) await rig.moveTo(home, {feed: project.addsub.rigFeed})
+		} catch (e) {
+			warn(`Cut view: could not turn the camera back (${e instanceof Error ? e.message : String(e)})`)
 		}
 	}
 
@@ -803,7 +917,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	 */
 	async function cutFrame(frame = project.captureShot.frame, layer = project.captureShot.layer) {
 		if (running.value) throw new SequenceError('cut', 'Sequence is running')
-		if (!gcodeFor(frame, layer)) throw new SequenceError('cut', `Frame ${frame}: no G-code`)
+		if (!gcodeFor(frame, layer)) throw new SequenceError('cut', `${frame}F: no G-code`)
 		running.value = true
 		continuous.value = false
 		stopRequested.value = false
@@ -812,7 +926,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		message.value = null
 		try {
 			await runCut(frame, layer)
-			message.value = `Frame ${frame} cut`
+			message.value = `${frame}F cut`
 		} catch (e) {
 			const stopped =
 				stopRequested.value ||
@@ -894,7 +1008,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 				}
 			}
 		}
-		if (auto && !g) notes.push(`Frame ${frame} has no G-code`)
+		if (auto && !g) notes.push(`${frame}F has no G-code`)
 
 		if (!move && !needsCut) {
 			if (notes.length) message.value = notes.join('. ')
@@ -915,14 +1029,14 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			if (move) {
 				currentStep.value = 'rig'
 				rigLimitsCheck(move)
-				message.value = `Moving rig to the plan of frame ${frame}`
+				message.value = `Moving rig to the plan of ${frame}F`
 				await rig.moveTo(move, {feed: project.addsub.rigFeed, signal: signal()})
 			}
 			if (needsCut) {
 				currentStep.value = 'cut'
 				await runCut(frame, layer)
 			}
-			message.value = [auto ? `Frame ${frame} is ready` : `Rig at the plan of frame ${frame}`, ...notes].join('. ')
+			message.value = [auto ? `${frame}F is ready` : `Rig at the plan of ${frame}F`, ...notes].join('. ')
 			if (auto) {
 				buzz('done')
 				for (const note of notes) void speak(note)
@@ -989,6 +1103,14 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		}
 	})
 
+	// Turn the camera back before the cut ends, so it is still by the shot.
+	watch(
+		() => cutProgress.value?.remainingMs ?? null,
+		ms => {
+			if (cutViewHome && ms !== null && ms <= (project.addsub.cutView?.returnSec ?? 30) * 1000) void cutViewEnd()
+		}
+	)
+
 	/**
 	 * Why the frame must not be shot yet, cut-wise: it has G-code that has not
 	 * run to the end (with its current file). Empty when there is no G-code,
@@ -1005,7 +1127,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 				? `stopped at line ${run.linesSent}/${run.total}`
 				: 'incomplete'
 			: 'not cut yet'
-		return [`Frame ${frame}: G-code ${g.name} ${state}`]
+		return [`${frame}F: G-code ${g.name} ${state}`]
 	}
 
 	/**
@@ -1023,34 +1145,33 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			warn('Mill not connected — table not moved')
 			return
 		}
-		// Shooting happens with the mill at MILL_SHOOT_POSITION (work
-		// coordinates). Remember where it was, to return to after the shot.
-		const {x, y, z} = mill.wpos
-		if (
-			!project.addsub.sequence?.returnPosition &&
-			x !== undefined &&
-			y !== undefined &&
-			z !== undefined
-		) {
-			patchProgress({returnPosition: {x, y, z}})
+		// A held or alarmed controller answers no line: the move would sit
+		// unanswered until someone resets it (and then fail as "Controller reset").
+		if (mill.state !== 'Idle') {
+			throw new SequenceError('extend', `Mill is ${mill.state ?? 'not reporting'}: reset / unlock it first`)
 		}
+		// Shooting happens with the mill at MILL_SHOOT_POSITION (machine
+		// coordinates), where the table stays until the next cut.
 		const to = MILL_SHOOT_POSITION
-		message.value = `Moving mill to shoot position X ${to.x} Y ${to.y} Z ${to.z}`
-		// X/Y first — the head is up after a cut — then lower Z, so the tool
-		// never descends over the block.
-		await mill.send(`G90 G0 X${to.x} Y${to.y}`)
+		if (moved(mill.mpos, to)) movedThisFrame = true
+		message.value = `Moving mill to park position (machine X ${to.x} Y ${to.y} Z ${to.z})`
+		// Head up first, then the table: the tool never crosses the block low.
+		await mill.send(`G53 G0 Z${to.z}`)
 		await mill.waitIdle({signal: signal()})
-		await mill.send(`G90 G0 Z${to.z}`)
+		await mill.send(`G53 G0 X${to.x} Y${to.y}`)
 		await mill.waitIdle({signal: signal()})
 	}
 
 	async function stepRig(frame: number, src: FrameSource) {
 		if (!src.rigTarget) {
-			throw new SequenceError('rig', `Frame ${frame}: no camera pose`)
+			throw new SequenceError('rig', `${frame}F: no camera pose`)
 		}
 		if (!rig.connected) throw new SequenceError('rig', 'Box Rig is not connected')
 		rigLimitsCheck(src.rigTarget)
-		message.value = `Moving rig to frame ${frame}`
+		message.value = `Moving rig to ${frame}F`
+		const before = {...rig.mpos}
+		// Set before the move: a move cut short has still moved the camera.
+		if (moved(before, {...before, ...src.rigTarget})) movedThisFrame = true
 		await rig.moveTo(src.rigTarget, {feed: project.addsub.rigFeed, signal: signal()})
 	}
 
@@ -1139,8 +1260,29 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	 * quiet as it was at rest, for at most `settleMaxMs` in all. Without a
 	 * live view or a rest level it is the fixed wait alone.
 	 */
+	/**
+	 * Whether anything moved in this frame (the rig, the mill's table, a cut):
+	 * with everything where it already was there is no sway to wait out.
+	 */
+	let movedThisFrame = true
+
+	/** Whether a machine's position changed between two readings. */
+	function moved(before: AxesPosition, after: AxesPosition) {
+		return AXES.some(a => {
+			const p = before[a]
+			const q = after[a]
+			// Wider than a motor step (X: 0.04 mm, the head: 0.04°): a target the
+			// controller rounds to where it already stands is no move.
+			return p !== undefined && q !== undefined && Math.abs(p - q) > 0.05
+		})
+	}
+
 	async function stepSettle() {
 		const {settleMs, settleStill, settleMaxMs} = project.addsub
+		if (!movedThisFrame) {
+			message.value = 'Nothing moved — no settle'
+			return
+		}
 		const stream = camera.liveview.value
 		if (!settleStill || !stream || restMotion === null) {
 			message.value = `Settling ${settleMs} ms`
@@ -1192,64 +1334,17 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		}
 	}
 
-	function layerFor(kind: 'main' | 'park'): number {
-		switch (kind) {
-			case 'main':
-				// Whatever layer the capture slot is on: the film (0) or a named
-				// test shot started from any frame.
-				return project.captureShot.layer
-			case 'park': {
-				const id = project.addsub.parkLayerId
-				const idx = id ? project.layerIndexOf(id) : -1
-				if (idx !== -1) return idx
-				const created = project.addLayer('Park')
-				project.addsub.parkLayerId = project.layers[created].id
-				return created
-			}
-		}
-	}
-
-	async function stepCapture(frame: number, kind: 'main' | 'park', src?: FrameSource) {
+	async function stepCapture(frame: number, src?: FrameSource) {
 		if (!capture) throw new SequenceError('capture', 'No capture handler registered')
-		message.value = kind === 'park' ? 'Park reference shot' : `Capturing frame ${frame}`
+		message.value = `Capturing ${frame}F`
 		await capture({
 			frame,
-			layer: layerFor(kind),
-			kind,
+			// Whatever layer the capture slot is on: the film (0) or a named
+			// test shot started from any frame.
+			layer: project.captureShot.layer,
 			previzFrame: frame + project.addsub.previzFrameOffset,
 			cameraConfigs: src?.cameraConfigs,
 		})
-	}
-
-	async function stepPark(frame: number) {
-		const {parkPose, takeParkShot, rigFeed} = project.addsub
-		if (!takeParkShot || !parkPose) return
-		if (!rig.connected) throw new SequenceError('park', 'Box Rig is not connected')
-		message.value = 'Moving rig to park'
-		await rig.moveTo(rigWork.toMachine(parkPose), {feed: rigFeed, signal: signal()})
-		await stepSettle()
-		await stepCapture(frame, 'park')
-	}
-
-	async function stepRetract(frame: number) {
-		if (!mill.connected) {
-			if (millNeeded(frame)) throw new SequenceError('retract', 'Mill is not connected')
-			return
-		}
-		const back = project.addsub.sequence?.returnPosition
-		if (!back) {
-			warn('No return position recorded — mill left at the shoot position')
-			return
-		}
-		message.value = 'Returning mill'
-		// The way it came: Z first (back up out of the shoot height), then X/Y.
-		if (back.z !== undefined) {
-			await mill.send(`G90 G0 Z${back.z}`)
-			await mill.waitIdle({signal: signal()})
-		}
-		const xy = `X${back.x}` + (back.y !== undefined ? ` Y${back.y}` : '')
-		await mill.send(`G90 G0 ${xy}`)
-		await mill.waitIdle({signal: signal()})
 	}
 
 	async function runStep(step: SequenceStep, frame: number, src: FrameSource) {
@@ -1268,11 +1363,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			case 'settle':
 				return stepSettle()
 			case 'capture':
-				return stepCapture(frame, 'main', src)
-			case 'park':
-				return stepPark(frame)
-			case 'retract':
-				return stepRetract(frame)
+				return stepCapture(frame, src)
 		}
 	}
 
@@ -1283,6 +1374,39 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	 * Run one frame from `fromStep` (default: the first step, or where the
 	 * saved progress for that frame left off). `rig` and `led` run concurrently.
 	 */
+	/**
+	 * Whether the sequence pauses on this frame, once the table is back at its
+	 * park position: a marker over the frame labelled "pause…" (any case). The
+	 * rest of the label is what the pause is for ("" when it says nothing);
+	 * null when there is none.
+	 */
+	function pauseAt(frame = project.captureShot.frame): string | null {
+		for (const m of project.markers ?? []) {
+			if (frame < m.frame || frame >= m.frame + Math.max(1, m.duration)) continue
+			const hit = PAUSE_LABEL.exec(m.label ?? '')
+			if (hit) return hit[1].trim()
+		}
+		return null
+	}
+
+	/** Shoot alert (info) telling that a run will pause on this frame. */
+	function pauseAlerts(frame = project.captureShot.frame): {level: 'info'; message: string}[] {
+		const reason = pauseAt(frame)
+		if (reason === null) return []
+		// Already paused here and waiting for Resume: say that instead.
+		const p = project.addsub.sequence
+		const waiting = p?.status === 'paused' && p.frame === frame
+		const what = reason ? `: ${reason}` : ''
+		return [
+			{
+				level: 'info',
+				message: waiting
+					? `${frame}F: sequence paused${what} — Resume to shoot`
+					: `${frame}F: the sequence will pause before the shot${what}`,
+			},
+		]
+	}
+
 	async function runFrame(
 		frame: number,
 		fromStep: SequenceStep | undefined,
@@ -1304,10 +1428,11 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			step: start,
 			done,
 			status: 'running',
-			returnPosition: resume ? saved.returnPosition : undefined,
 			updatedAt: Date.now(),
 		})
 
+		// Resumed part-way, what moved before is not known: settle as usual.
+		movedThisFrame = !!resume || !!fromStep
 		const src = resolveSource(frame)
 		const isDone = (s: SequenceStep) => !!project.addsub.sequence?.done.includes(s)
 
@@ -1330,6 +1455,13 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			}
 			await runStep(step, frame, src)
 			markDone(step)
+			// A "pause" marker: stop here, with the table out and the head up,
+			// for cleaning the cut face or changing the tool. Resume goes on
+			// from the next step (and settles: someone has been at the block).
+			if (step === 'extend') {
+				const reason = pauseAt(frame)
+				if (reason !== null) throw new SequencePause(reason)
+			}
 		}
 		patchProgress({status: 'done', step: steps[steps.length - 1]})
 		currentStep.value = null
@@ -1379,12 +1511,21 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 					break
 				}
 				if (!hasSource(frame)) {
-					ended = `No plan or previz data for frame ${frame} — stopped`
+					ended = `No plan or previz data for ${frame}F — stopped`
 					break
 				}
 			}
 			message.value = ended ?? (continuous.value ? 'Stopped' : 'Done')
 		} catch (e) {
+			if (e instanceof SequencePause) {
+				const next = SEQUENCE_STEPS[SEQUENCE_STEPS.indexOf('extend') + 1]
+				patchProgress({status: 'paused', step: next, error: undefined})
+				const what = e.reason ? `: ${e.reason}` : ''
+				message.value = `Paused at ${frame}F${what} — Resume to shoot`
+				buzz('done')
+				void speak(e.reason ? `Paused. ${e.reason}` : 'Paused')
+				return
+			}
 			const step = e instanceof SequenceError ? e.step : currentStep.value
 			const text = e instanceof Error ? e.message : String(e)
 			const stopped =
@@ -1461,17 +1602,33 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	}
 
 	/**
-	 * Shoot every frame of `range` (inclusive, default = preview in/out) in
-	 * order, on the capture layer: the normal per-frame sequence, started at
-	 * the in-point and stopping after the out-point.
+	 * Where a run of `range` starts: the capture frame when it lies inside the
+	 * range (the frames before it are taken as done), else the in-point; null
+	 * when the capture frame is already past the out-point.
+	 */
+	function rangeStart(range: [number, number] = [project.previewRange[0], project.previewRange[1]]) {
+		const at = project.captureShot.frame
+		if (at > range[1]) return null
+		return Math.max(range[0], at)
+	}
+
+	/**
+	 * Shoot the frames of `range` (inclusive, default = preview in/out) in
+	 * order, on the capture layer: the normal per-frame sequence, from the
+	 * capture frame (see `rangeStart`) and stopping after the out-point.
 	 */
 	function startRange(range?: [number, number]) {
 		const r: [number, number] = range ?? [project.previewRange[0], project.previewRange[1]]
-		if (!hasSource(r[0])) {
-			message.value = `No plan or previz data for frame ${r[0]}`
+		const first = rangeStart(r)
+		if (first === null) {
+			message.value = `The capture frame (${project.captureShot.frame}F) is past the out-point (${r[1]}F)`
 			return Promise.resolve()
 		}
-		return start({frame: r[0], continuous: true, range: r})
+		if (!hasSource(first)) {
+			message.value = `No plan or previz data for ${first}F`
+			return Promise.resolve()
+		}
+		return start({frame: first, continuous: true, range: r})
 	}
 
 	return {
@@ -1485,6 +1642,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		registerCapture,
 		start,
 		startRange,
+		rangeStart,
 		resume,
 		stop,
 		estop,
@@ -1503,7 +1661,10 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		autoRun,
 		afterShot,
 		cutProgress,
+		lastCut,
 		cutAlerts,
+		pauseAt,
+		pauseAlerts,
 		planFor,
 		effectivePlan,
 		setPlan,
@@ -1513,6 +1674,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 		goToPlan,
 		recallRig,
 		aimRigAt,
+		moveRigTo,
 		recallLed,
 		wallForShot,
 		rigTargetForShot,

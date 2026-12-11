@@ -81,9 +81,11 @@ export const DISTORTION_DIRECTIONS: readonly DistortionDirection[] = [
 	{id: 'frontLeft', label: 'Front-left (pan −45°)', short: 'FL', dir: unit([-1, 0, 1])},
 	{id: 'backRight', label: 'Back-right (pan 135°)', short: 'BR', dir: unit([1, 0, -1])},
 	{id: 'backLeft', label: 'Back-left (pan −135°)', short: 'BL', dir: unit([-1, 0, -1])},
-	{id: 'frontHigh', label: 'Front, 45° up', short: 'F↑', dir: unit([0, 1, 1])},
-	{id: 'rightHigh', label: 'Right, 45° up', short: 'R↑', dir: unit([1, 1, 0])},
-	{id: 'leftHigh', label: 'Left, 45° up', short: 'L↑', dir: unit([-1, 1, 0])},
+	{id: 'frontHigh', label: 'Front, 45° up', short: 'FT', dir: unit([0, 1, 1])},
+	{id: 'frontRightHigh', label: 'Front-right-top (cube diagonal, 35.3° up)', short: 'FRT', dir: unit([1, 1, 1])},
+	{id: 'frontLeftHigh', label: 'Front-left-top (cube diagonal, 35.3° up)', short: 'FLT', dir: unit([-1, 1, 1])},
+	{id: 'rightHigh', label: 'Right, 45° up', short: 'RT', dir: unit([1, 1, 0])},
+	{id: 'leftHigh', label: 'Left, 45° up', short: 'LT', dir: unit([-1, 1, 0])},
 ]
 
 /**
@@ -128,13 +130,16 @@ export function pointId(direction: string, radius: number, variant: {pan?: numbe
  * radius; the vertical ones once per `topPans`, the others once per `rolls`.
  */
 export function distortionPoints(
-	d: Pick<RigDistortion, 'radii' | 'directions' | 'topPans' | 'rolls'>
+	d: Pick<RigDistortion, 'radii' | 'directions' | 'topPans' | 'rolls'> & {topRadii?: number[]}
 ): DistortionPoint[] {
 	const out: DistortionPoint[] = []
-	for (const radius of d.radii) {
+	// The straight-down direction's own extra heights come after the shared radii.
+	const topOnly = (d.topRadii ?? []).filter(r => !d.radii.includes(r))
+	for (const radius of [...d.radii, ...topOnly]) {
 		for (const direction of DISTORTION_DIRECTIONS) {
 			if (!d.directions.includes(direction.id)) continue
 			const vertical = isVertical(direction.dir)
+			if (!vertical && !d.radii.includes(radius)) continue
 			const variants = vertical
 				? (d.topPans.length ? d.topPans : [0]).map(pan => ({pan, roll: 0}))
 				: (d.rolls.length ? d.rolls : [0])
@@ -186,6 +191,13 @@ export interface RigDistortion {
 	 * position error without a second radius.
 	 */
 	topPans: number[]
+	/**
+	 * Extra pupil-to-base distances for the straight-down direction only, mm:
+	 * the same spot seen from higher up, which shows a vertical axis that
+	 * leans (the picture's centre drifts as the camera rises) without
+	 * repeating every other direction at another radius.
+	 */
+	topRadii?: number[]
 	/** Rolls (degrees) to calibrate every other direction at (a roll-axis error turns with them). */
 	rolls: number[]
 	/**

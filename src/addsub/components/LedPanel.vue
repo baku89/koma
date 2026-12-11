@@ -113,7 +113,6 @@ const chaseText = computed(() => {
 
 <style lang="stylus" scoped>
 .state
-	font-size 0.85em
 	color var(--tq-color-text-mute)
 
 	&.on
@@ -127,7 +126,6 @@ const chaseText = computed(() => {
 .error-text
 	flex 1 1 0
 	min-width 0
-	font-size 0.85em
 	color var(--tq-color-text-mute)
 	overflow hidden
 	text-overflow ellipsis
@@ -140,7 +138,6 @@ const chaseText = computed(() => {
 
 .mute
 	color var(--tq-color-text-mute)
-	font-size 0.85em
 
 .step
 	flex 0 0 5.5em

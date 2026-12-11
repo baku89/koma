@@ -51,7 +51,7 @@ const isExplicit = computed(() => !!own.value)
 const stateText = computed(() => {
 	const e = effective.value
 	if (!e) return 'no plan'
-	return e.kind === 'interpolated' ? `interpolated ${e.from}→${e.to}` : 'key'
+	return e.kind === 'interpolated' ? `interpolated ${e.from}F→${e.to}F` : 'key'
 })
 
 //------------------------------------------------------------------------------
@@ -144,6 +144,38 @@ const plannedLedText = computed(() => {
 	if (!f) return ''
 	return f.replace(/^.*\//, '').replace(/\.ledwall$/, '')
 })
+
+/** What post does to the frame (plan.post): the Preview shows it. */
+const plannedPost = computed(() => effective.value?.plan.post)
+
+function setPost(key: 'roll' | 'zoom', value: number) {
+	// The input echoes the value it is given, rounded to its step: not an edit.
+	const now = plannedPost.value?.[key] ?? (key === 'zoom' ? project.viewport.zoom : 0)
+	if (Math.abs(value - now) < 0.0005) return
+	const plan = basePlan()
+	write({...plan, post: {...(plan.post ?? {}), [key]: value}})
+}
+
+/** The point this frame is focused on (plan.focusTarget), followed in the Target focus mode. */
+const plannedFocusTarget = computed(() => effective.value?.plan.focusTarget)
+
+function setFocusTarget(value: readonly number[]) {
+	const now = plannedFocusTarget.value ?? project.addsub.focus.target
+	if (value.every((v, i) => Math.abs(v - now[i]) < 0.0005)) return
+	write({...basePlan(), focusTarget: [value[0], value[1], value[2]]})
+}
+
+function clearFocusTarget() {
+	const plan = basePlan()
+	delete plan.focusTarget
+	write(plan)
+}
+
+function clearPost() {
+	const plan = basePlan()
+	delete plan.post
+	write(plan)
+}
 
 function clearLed() {
 	const plan = basePlan()
@@ -263,7 +295,7 @@ void (PLAN_CAMERA_CONFIG_NAMES satisfies readonly ConfigName[])
 	<Tq.ParameterGroup name="addsub.plan" label="Plan" icon="mdi:map-marker-path">
 		<template #headingRight>
 			<span class="state tq-font-numeric" :class="{mute: !effective}">
-				#{{ frame }} · {{ stateText }}
+				{{ frame }}F · {{ stateText }}
 			</span>
 		</template>
 
@@ -364,6 +396,62 @@ void (PLAN_CAMERA_CONFIG_NAMES satisfies readonly ConfigName[])
 		</Tq.Parameter>
 
 		<Tq.Parameter
+			label="Focus at"
+			icon="mdi:target"
+			hint="The point this frame is focused on, work coordinates (mm). With the focus mode on Target (Camera Control › Lens) the camera is kept focused on the capture frame's point through the lens table. Unset: the Lens panel's target."
+		>
+			<div class="row">
+				<Tq.InputVec
+					:class="{mute: !plannedFocusTarget}"
+					:modelValue="plannedFocusTarget ?? project.addsub.focus.target"
+					:step="0.1"
+					@update:modelValue="setFocusTarget($event)"
+				/>
+				<Tq.InputButton
+					v-if="own?.focusTarget"
+					icon="mdi:close"
+					subtle
+					narrow
+					tooltip="Take the focus point out of this frame's plan"
+					@click="clearFocusTarget"
+				/>
+			</div>
+		</Tq.Parameter>
+
+		<Tq.Parameter
+			label="Post"
+			icon="material-symbols:rotate-right"
+			hint="What post does to this frame: roll (degrees, the delivered camera's roll; the rig stays unrolled) and zoom (crop factor). The Preview and the MP4 export show the frame through it. Set from Houdini (Send Plans)."
+		>
+			<div class="row">
+				<Tq.InputNumber
+					:class="{mute: plannedPost?.roll === undefined}"
+					:modelValue="plannedPost?.roll ?? 0"
+					:step="0.001"
+					suffix="°"
+					@update:modelValue="setPost('roll', $event)"
+				/>
+				<Tq.InputNumber
+					:class="{mute: plannedPost?.zoom === undefined}"
+					:modelValue="plannedPost?.zoom ?? project.viewport.zoom"
+					:min="1"
+					:max="20"
+					:step="0.001"
+					prefix="×"
+					@update:modelValue="setPost('zoom', $event)"
+				/>
+				<Tq.InputButton
+					v-if="own?.post"
+					icon="mdi:close"
+					subtle
+					narrow
+					tooltip="Take the post roll / zoom out of this frame's plan"
+					@click="clearPost"
+				/>
+			</div>
+		</Tq.Parameter>
+
+		<Tq.Parameter
 			label="LED"
 			icon="mdi:led-strip-variant"
 			hint="The wall for this frame: a recorded wall (led-wall/*.ledwall) put back pixel for pixel before the shot. Set from Houdini (Send Plans)."
@@ -431,7 +519,6 @@ void (PLAN_CAMERA_CONFIG_NAMES satisfies readonly ConfigName[])
 
 <style lang="stylus" scoped>
 .state
-	font-size 0.85em
 	font-weight 600
 
 .mute

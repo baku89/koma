@@ -14,7 +14,6 @@ import {
 } from '../projectData'
 import {useRigStore} from '../stores/machines'
 import {usePrevizStore} from '../stores/previz'
-import {useRigWorkStore} from '../stores/rigWork'
 import {useSequenceStore} from '../stores/sequence'
 
 const Tq = useTweeq()
@@ -22,7 +21,6 @@ const project = useProjectStore()
 const sequence = useSequenceStore()
 const previz = usePrevizStore()
 const rig = useRigStore()
-const rigWork = useRigWorkStore()
 const camera = useCameraStore()
 
 const showSettings = Tq.config.ref('addsub.sequence.showSettings', false)
@@ -31,7 +29,6 @@ const addsub = computed(() => project.addsub)
 const progress = computed(() => project.addsub.sequence)
 
 const captureFrame = computed(() => project.captureShot.frame)
-const parkLayers = computed(() => project.layers.filter(l => !l.deleted))
 const previzFrame = computed(() => previz.frameFor(captureFrame.value))
 const plan = computed(() => sequence.effectivePlan(captureFrame.value))
 
@@ -39,7 +36,7 @@ const planText = computed(() => {
 	const p = plan.value
 	if (!p) return null
 	const text = formatPlan(p.plan)
-	return p.kind === 'interpolated' ? `~ ${text} (${p.from}→${p.to})` : text
+	return p.kind === 'interpolated' ? `~ ${text} (${p.from}F→${p.to}F)` : text
 })
 
 const canGoToPlan = computed(
@@ -68,17 +65,17 @@ const statusText = computed(() => {
 	if (!p) return 'Idle'
 	switch (p.status) {
 		case 'done':
-			return `Frame ${p.frame} done`
+			return `${p.frame}F done`
 		case 'stopped':
-			return `Stopped at ${SEQUENCE_STEP_LABELS[p.step]} (frame ${p.frame})`
+			return `Stopped at ${SEQUENCE_STEP_LABELS[p.step]} (${p.frame}F)`
 		case 'error':
 			return `Error at ${SEQUENCE_STEP_LABELS[p.step]}: ${p.error ?? ''}`
 		case 'paused':
-			return `Paused (frame ${p.frame})`
+			return `Paused before ${SEQUENCE_STEP_LABELS[p.step]} (${p.frame}F)`
 		case 'running':
-			return `Frame ${p.frame}: ${SEQUENCE_STEP_LABELS[p.step]}`
+			return `${p.frame}F: ${SEQUENCE_STEP_LABELS[p.step]}`
 		default:
-			return `Interrupted at ${SEQUENCE_STEP_LABELS[p.step]} (frame ${p.frame})`
+			return `Interrupted at ${SEQUENCE_STEP_LABELS[p.step]} (${p.frame}F)`
 	}
 })
 
@@ -96,11 +93,6 @@ function stepState(step: SequenceStep): 'done' | 'current' | 'todo' {
 	return 'todo'
 }
 
-const parkLayerId = computed<string | null>({
-	get: () => project.addsub.parkLayerId,
-	set: v => (project.addsub.parkLayerId = v),
-})
-
 const resumeStep = computed<SequenceStep>({
 	get: () => progress.value?.step ?? SEQUENCE_STEPS[0],
 	set: v => {
@@ -108,11 +100,6 @@ const resumeStep = computed<SequenceStep>({
 	},
 })
 
-function setParkFromRig() {
-	const m = rig.mpos
-	if (m.x === undefined) return
-	project.addsub.parkPose = rigWork.toWork({x: m.x, y: m.y, z: m.z, a: m.a, b: m.b, c: m.c})
-}
 </script>
 
 <template>
@@ -222,11 +209,11 @@ function setParkFromRig() {
 					@click="sequence.start({frame: captureFrame, continuous: true})"
 				/>
 				<Tq.InputButton
-					:label="`In → Out (${project.previewRange[0]}–${project.previewRange[1]})`"
+					:label="`→ Out (${sequence.rangeStart() ?? project.previewRange[1]}F–${project.previewRange[1]}F)`"
 					icon="mdi:ray-start-end"
 					:tooltip="{
 						title: 'Shoot the preview range',
-						description: 'Run the sequence on every frame from the in-point to the out-point, then stop. Frames that already have a shot are re-shot (the old shot goes to the trash).',
+						description: 'Run the sequence from the capture frame (the in-point when the capture frame is before it) to the out-point, then stop. Frames that already have a shot are re-shot (the old shot goes to the trash).',
 					}"
 					:disabled="sequence.running"
 					@click="sequence.startRange()"
@@ -324,25 +311,6 @@ function setParkFromRig() {
 					/>
 				</div>
 			</Tq.Parameter>
-			<Tq.Parameter label="Park" icon="mdi:parking" hint="Reference pose for park-frame shots">
-				<div class="buttons">
-					<span class="mute tq-font-numeric">
-						{{ project.addsub.parkPose ? `X${project.addsub.parkPose.x?.toFixed(1)} Y${project.addsub.parkPose.y?.toFixed(1)} Z${project.addsub.parkPose.z?.toFixed(1)}` : 'not set' }}
-					</span>
-					<Tq.InputButton icon="mdi:crosshairs-gps" subtle narrow tooltip="Set from current rig position" :disabled="!rig.connected" @click="setParkFromRig" />
-					<Tq.InputButton icon="mdi:close" subtle narrow tooltip="Clear" @click="project.addsub.parkPose = null" />
-				</div>
-			</Tq.Parameter>
-			<Tq.Parameter label="Park shot" icon="mdi:camera-outline" hint="Take a park reference shot every frame">
-				<Tq.InputSwitch v-model="project.addsub.takeParkShot" />
-			</Tq.Parameter>
-			<Tq.Parameter label="Park layer" icon="mdi:layers-outline" hint="Layer the park reference shots go to">
-				<Tq.InputDropdown
-					v-model="parkLayerId"
-					:options="[null, ...parkLayers.map(l => l.id)]"
-					:labels="['(create “Park”)', ...parkLayers.map(l => l.name)]"
-				/>
-			</Tq.Parameter>
 			<Tq.ParameterHeading>Calibration</Tq.ParameterHeading>
 			<Tq.Parameter
 				label="Pupil offset"
@@ -357,7 +325,6 @@ function setParkFromRig() {
 
 <style lang="stylus" scoped>
 .status
-	font-size 0.9em
 
 	&.error
 		color var(--tq-color-error)
@@ -367,7 +334,6 @@ function setParkFromRig() {
 
 .mute
 	color var(--tq-color-text-mute)
-	font-size 0.85em
 
 .plan
 	display flex
@@ -388,7 +354,6 @@ function setParkFromRig() {
 	flex-wrap wrap
 	gap var(--tq-gap-group)
 	padding 0 0 var(--tq-gap-group) var(--tq-gap-section)
-	font-size 0.8em
 
 .step
 	display inline-flex
@@ -415,7 +380,6 @@ function setParkFromRig() {
 .warnings
 	grid-column 1 / 3
 	list-style none
-	font-size 0.8em
 	color var(--tq-color-warning)
 	padding 0 0 var(--tq-gap-group) var(--tq-gap-section)
 </style>

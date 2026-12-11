@@ -88,7 +88,6 @@ const poseText = computed(() => {
 
 <style lang="stylus" scoped>
 .state
-	font-size 0.85em
 	opacity 0.6
 
 	&.on
@@ -105,7 +104,6 @@ const poseText = computed(() => {
 	width 8em
 
 .mute
-	font-size 0.85em
 	opacity 0.7
 
 .error
@@ -114,6 +112,5 @@ const poseText = computed(() => {
 	gap 0.5em
 
 .error-text
-	font-size 0.85em
 	color var(--tq-color-error)
 </style>

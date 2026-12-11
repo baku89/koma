@@ -6,7 +6,7 @@
  *   Work        MPos − WCO (G54: the origin is the centre of the work's
  *               bottom face, the rotary zeros are the head looking straight).
  *               What the controller calls the pose, and what shot records
- *               and the park pose store — a record of what was sent.
+ *               store — a record of what was sent.
  *   Calibrated  where the camera really is, once the rig's distortion (sag,
  *               twist — rigDistortion.ts, fitted from the multi-point
  *               calibration) is taken out. Plans, previz, Houdini, the 3D
