@@ -144,6 +144,76 @@ export function useExhibitSound(active: boolean) {
 		void sound.play().catch(() => {})
 	})
 
+	// The level meter of the setup overlay: what the sounds send to the output,
+	// after the volume. It listens on a copy of each element's stream
+	// (captureStream), so the playback itself goes on as without it, and it
+	// runs only while the overlay asks for it.
+	const level = ref<{rms: number; peak: number} | null>(null)
+	let meter: {ctx: AudioContext; gain: GainNode; timer: number} | null = null
+	function stopMeter() {
+		if (!meter) return
+		cancelAnimationFrame(meter.timer)
+		void meter.ctx.close().catch(() => {})
+		meter = null
+		level.value = null
+	}
+	function startMeter() {
+		if (meter || !audio) return
+		try {
+			const ctx = new AudioContext()
+			const gain = ctx.createGain()
+			const analyser = ctx.createAnalyser()
+			analyser.fftSize = 2048
+			gain.connect(analyser) // not to the destination: nothing is played from here
+			for (const el of [audio, ...events.values()]) {
+				const stream = (el as any).captureStream?.() as MediaStream | undefined
+				if (!stream) continue
+				const connect = () => {
+					if (stream.getAudioTracks().length) ctx.createMediaStreamSource(stream).connect(gain)
+				}
+				// A sound that has not loaded yet has no track until it does.
+				if (stream.getAudioTracks().length) connect()
+				else stream.addEventListener('addtrack', connect, {once: true})
+			}
+			const buf = new Float32Array(analyser.fftSize)
+			let held = 0
+			let heldAt = 0
+			let resumedAt = 0
+			const dB = (v: number) => (v > 1e-5 ? 20 * Math.log10(v) : -100)
+			const tick = () => {
+				if (!meter) return
+				// Made before the first gesture, the context waits: try again until it runs.
+				if (ctx.state === 'suspended' && performance.now() - resumedAt > 1000) {
+					resumedAt = performance.now()
+					void ctx.resume().catch(() => {})
+				}
+				gain.gain.value = volume.value
+				analyser.getFloatTimeDomainData(buf)
+				let sum = 0
+				let peak = 0
+				for (const v of buf) {
+					sum += v * v
+					peak = Math.max(peak, Math.abs(v))
+				}
+				const now = performance.now()
+				if (peak >= held || now - heldAt > 1500) {
+					held = peak
+					heldAt = now
+				}
+				level.value = {rms: dB(Math.sqrt(sum / buf.length)), peak: dB(held)}
+				meter.timer = requestAnimationFrame(tick)
+			}
+			meter = {ctx, gain, timer: 0}
+			meter.timer = requestAnimationFrame(tick)
+		} catch {
+			meter = null // no meter on this browser
+		}
+	}
+	function setMeter(on: boolean) {
+		if (on) startMeter()
+		else stopMeter()
+	}
+
 	let screenDetails: ScreenDetails | null = null
 	let unmounted = false
 	function updateDisplays() {
@@ -192,11 +262,12 @@ export function useExhibitSound(active: boolean) {
 	onUnmounted(() => {
 		unmounted = true
 		screenDetails?.removeEventListener('screenschange', updateDisplays)
+		stopMeter()
 		audio?.pause()
 		audio = null
 		stopEvents()
 		events.clear()
 	})
 
-	return {enabled, volume, blocked, playing, displaysOff, muted, active}
+	return {enabled, volume, blocked, playing, displaysOff, muted, active, level, setMeter}
 }

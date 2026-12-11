@@ -5,7 +5,7 @@
  * parameter both are shown side by side (for setup / a single monitor).
  * The A window broadcasts its playhead so B follows the same frame.
  */
-import {computed, onMounted, onUnmounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 
 import {useExhibitRelay} from './relay'
 import ScreenA from './ScreenA.vue'
@@ -47,6 +47,12 @@ const relayStatus = computed(() => {
 // again once the mouse has been still for a few seconds), by pressing S, or
 // with `?setup` in the URL.
 const showSetup = ref(params.has('setup'))
+
+// The level meter listens only while the setup overlay is open (-60 … 0 dBFS).
+watch(showSetup, open => sound.setMeter(open))
+onMounted(() => sound.setMeter(showSetup.value))
+const meterWidth = (dB: number) => `${Math.min(100, Math.max(0, ((dB + 60) / 60) * 100))}%`
+const meterText = (dB: number) => (dB <= -99 ? '−∞' : dB.toFixed(1).replace('-', '−'))
 const cornerHover = ref(false)
 const CORNER_IDLE_MS = 3000
 let cornerTimer: ReturnType<typeof setTimeout> | null = null
@@ -258,6 +264,15 @@ async function goFullscreen() {
 						<template v-else>stopped</template>
 					</span>
 				</div>
+				<div v-if="sound.active && sound.level.value" class="meter">
+					<div class="meter-bar">
+						<div class="meter-rms" :style="{width: meterWidth(sound.level.value.rms)}" />
+						<div class="meter-peak" :style="{left: meterWidth(sound.level.value.peak)}" />
+					</div>
+					<span class="meter-text">
+						{{ meterText(sound.level.value.rms) }} dB · peak {{ meterText(sound.level.value.peak) }} dB
+					</span>
+				</div>
 				<h2>Monitors</h2>
 				<div class="buttons">
 					<button @click="placeOnScreens">Open A and B on two screens</button>
@@ -354,6 +369,34 @@ button.on {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.5rem;
+}
+
+.meter {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	margin-top: 0.5rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.meter-bar {
+	position: relative;
+	width: 16rem;
+	height: 8px;
+	background: #333;
+}
+
+.meter-rms {
+	height: 100%;
+	background: #fff;
+}
+
+.meter-peak {
+	position: absolute;
+	top: 0;
+	width: 2px;
+	height: 100%;
+	background: #e5484d;
 }
 
 .sound input[type='range'] {
