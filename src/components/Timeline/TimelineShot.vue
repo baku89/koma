@@ -4,7 +4,7 @@ import {capital} from 'case'
 import dateformat from 'dateformat'
 import {ConfigNameList} from 'tethr'
 import * as Tq from 'tweeq'
-import {computed, ref, useTemplateRef} from 'vue'
+import {computed, ref, useTemplateRef, watch} from 'vue'
 
 import {RIG_DEFINITION} from '@/addsub/config'
 import {formatDuration, isGcodeFilename} from '@/addsub/cuts'
@@ -12,12 +12,15 @@ import {workAxesToCameraPose} from '@/addsub/kinematics'
 import {effectivePlanFor, formatPlan} from '@/addsub/plan'
 import {useRigStore} from '@/addsub/stores/machines'
 import {useSequenceStore} from '@/addsub/stores/sequence'
+import {useCameraStore} from '@/stores/camera'
 import {Shot, useProjectStore} from '@/stores/project'
 import {useTimelineStore} from '@/stores/timeline'
 import {isVideoFilename, useVideoImportStore} from '@/stores/videoImport'
 import {useViewportStore} from '@/stores/viewport'
 import {holdEnd, resolveAssetUrl, shotsAtOrAfter, toTime} from '@/utils'
+import {resolveBlob} from '@/utils/assets'
 import type {Axis} from '@/utils/fluidnc'
+import {imagePixelSize} from '@/utils/image'
 import {ask, notify, notifyError} from '@/utils/notify'
 
 interface Props {
@@ -33,6 +36,7 @@ const timeline = useTimelineStore()
 const sequence = useSequenceStore()
 const videoImport = useVideoImportStore()
 const rig = useRigStore()
+const camera = useCameraStore()
 
 // The shot shown here: the cell's own, or one held over from an earlier
 // frame on this layer (hold). Held continuation cells draw it dimmer.
@@ -140,7 +144,7 @@ async function insertEmptyFrame(frame: number) {
 		const what = moving === 1 ? '1 shot' : `${moving} shots`
 		const ok = await ask(
 			`${what} from here on move one frame later on this layer (their files are renamed on the next save).`,
-			{title: `Insert a frame on "${name}" at #${frame}?`, confirmLabel: 'Insert'}
+			{title: `Insert a frame on "${name}" at ${frame}F?`, confirmLabel: 'Insert'}
 		)
 		if (!ok) return
 	}
@@ -280,16 +284,67 @@ async function moveRigToShot(axes?: Axis[]) {
 	}
 }
 
+// The camera settings the shot recorded: clicking a row of the tooltip sets
+// the connected camera to that one value (focus, mostly).
+function shotConfigs(shot: Shot): [string, unknown][] {
+	return Object.entries((shot.cameraConfigs ?? {}) as Record<string, unknown>).filter(
+		([name]) => ConfigNameList.includes(name as any)
+	)
+}
+
+async function applyConfigFromShot(name: string, value: unknown) {
+	const {tethr} = camera
+	if (!tethr) {
+		notify('No camera is connected.')
+		return
+	}
+	try {
+		// (pinia's unwrapping of the store's ref is lost on the type, as in Preview.vue)
+		const result = await (tethr as any).set(name, value)
+		if (result.status !== 'ok') notify(`The camera did not take ${capital(name)} = ${String(value)} (${result.status}).`)
+	} catch (e) {
+		notifyError(e)
+	}
+}
+
+// Pixel size of the shot's full image, read from the file's header the first
+// time the cell is hovered (the tooltip is built for every cell on screen).
+const pixelSize = ref<{id: string; size: [number, number]} | null>(null)
+let pixelSizeAsked: string | null = null
+
+async function loadPixelSize() {
+	const id = shot.value?.jpg
+	if (!id || pixelSizeAsked === id) return
+	pixelSizeAsked = id
+	const blob = await resolveBlob(id).catch(() => null)
+	const size = blob ? await imagePixelSize(blob).catch(() => null) : null
+	if (size && shot.value?.jpg === id) pixelSize.value = {id, size}
+}
+
+watch(
+	() => shot.value?.jpg,
+	() => {
+		pixelSize.value = null
+		pixelSizeAsked = null
+	}
+)
+
 const shotTooltip = computed(() => {
 	const s = shot.value
 	if (!s) return undefined
 	const rigInfo = printRigInfo(s)
-	if (!rigInfo) return {content: printShotInfo(s), html: true}
-	const actions: Record<string, () => void> = {rig: () => moveRigToShot()}
-	for (const axis of rigAxesOf(s)) {
-		actions[`rig-${axis}`] = () => moveRigToShot([axis])
+	const actions: Record<string, () => void> = {}
+	for (const [name, value] of shotConfigs(s)) {
+		actions[`config-${name}`] = () => applyConfigFromShot(name, value)
 	}
-	return {content: printShotInfo(s, rigInfo), html: true, actions}
+	if (rigInfo) {
+		actions.rig = () => moveRigToShot()
+		for (const axis of rigAxesOf(s)) {
+			actions[`rig-${axis}`] = () => moveRigToShot([axis])
+		}
+	}
+	const content = printShotInfo(s, rigInfo)
+	return Object.keys(actions).length > 0 ? {content, html: true, actions} : {content, html: true}
 })
 
 // The tooltip is rendered with v-html; file names come from outside.
@@ -334,30 +389,48 @@ function printShotInfo(shot: Shot, rigInfo = '') {
 			? [
 					[
 						'Hold',
-						`${holdSpan.value} frames (#${origin.value!.frame}–#${origin.value!.frame + holdSpan.value - 1})`,
+						`${holdSpan.value} frames (${origin.value!.frame}F–${origin.value!.frame + holdSpan.value - 1}F)`,
 					] as [string, string],
 				]
 			: []),
-		...(shot.source ? [['Source', `${escapeHtml(shot.source.file)} #${shot.source.frame}`] as [string, string]] : []),
+		...(shot.source ? [['Source', `${escapeHtml(shot.source.file)} ${shot.source.frame}F`] as [string, string]] : []),
 		...printCutInfo(shot),
 		['Jpeg Filename', shot.jpgFilename ?? '-'],
-		['', ''],
+		...(pixelSize.value?.id === shot.jpg
+			? [
+					[
+						'Pixels',
+						`${pixelSize.value.size[0]} × ${pixelSize.value.size[1]} (${((pixelSize.value.size[0] * pixelSize.value.size[1]) / 1e6).toFixed(1)} MP)`,
+					] as [string, string],
+				]
+			: []),
 	]
 
-	const configs = Object.entries((shot.cameraConfigs ?? {}) as any).filter(
-		([name]) => ConfigNameList.includes(name as any)
-	)
+	const configs = shotConfigs(shot)
+	const mute = 'color:var(--tq-color-text-mute)'
+	const line = (name: string, value: unknown) =>
+		`<span style="${mute}">${capital(name)}</span><span>${escapeHtml(String(value))}</span>`
+	// A config row is one clickable element spanning both columns.
+	const configRows =
+		configs.length === 0
+			? ''
+			: HR +
+				'<div style="grid-column:1/-1;display:flex;justify-content:space-between;gap:1.2em">' +
+				`<span style="${mute}">Camera</span>` +
+				`<span style="${mute};font-size:.9em">${camera.tethr ? 'Click a value to set it' : 'Not connected'}</span></div>` +
+				configs
+					.map(
+						([name, value]) =>
+							`<div data-tooltip-action="config-${name}" style="grid-column:1/-1;display:grid;grid-template-columns:subgrid">${line(name, value)}</div>`
+					)
+					.join('')
 
 	// Rendered via the tooltip's v-html, so styling is inline (scoped CSS can't
 	// reach it). A 2-column grid keeps labels and values aligned.
-	const cells = [...infos, ...configs]
-		.map(([name, value]) => {
-			if (name === '') return HR
-			const label = `<span style="color:var(--tq-color-text-mute)">${capital(name)}</span>`
-			const val = `<span>${value}</span>`
-			return label + val
-		})
-		.join('')
+	const cells =
+		infos
+			.map(([name, value]) => `<span style="${mute}">${capital(name)}</span><span>${value}</span>`)
+			.join('') + configRows
 
 	return (
 		'<div style="display:grid;grid-template-columns:auto auto;' +
@@ -375,6 +448,7 @@ function printShotInfo(shot: Shot, rigInfo = '') {
 		class="Shot"
 		:class="{selected, dropping}"
 		@click="selectShot($event)"
+		@mouseenter="loadPixelSize"
 		@dblclick="project.captureShot = {frame, layer}"
 		@contextmenu="onContextMenu"
 		@dragover="onDragOver"

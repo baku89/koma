@@ -489,9 +489,9 @@ const outputs = computed(() =>
 			label="Streaming"
 			icon="mdi:file-code"
 		>
-			<span class="tq-font-numeric">
+			<Tq.Progress :value="machine.streamProgress.total ? machine.streamProgress.index / machine.streamProgress.total : undefined">
 				{{ machine.streamProgress.index }} / {{ machine.streamProgress.total }}
-			</span>
+			</Tq.Progress>
 		</Tq.Parameter>
 
 		<!-- Jog settings -->
@@ -846,18 +846,21 @@ const outputs = computed(() =>
 					@click="machine.resume()"
 				/>
 				<Tq.InputButton
+					label="Cancel jog"
 					icon="mdi:cancel"
-					tooltip="Cancel jog"
+					tooltip="Cancel jog (0x85)"
 					:disabled="!machine.connected"
 					@click="machine.jogCancel()"
 				/>
 				<Tq.InputButton
+					label="Soft reset"
 					icon="mdi:restart-alert"
 					tooltip="Soft reset (Ctrl-X)"
 					:disabled="!machine.connected"
 					@click="machine.reset()"
 				/>
 				<Tq.InputButton
+					label="Restart"
 					icon="mdi:power-cycle"
 					:tooltip="{
 						title: 'Restart the controller ($Bye)',
@@ -874,7 +877,6 @@ const outputs = computed(() =>
 
 <style lang="stylus" scoped>
 .state
-	font-size 0.85em
 	font-weight 600
 	letter-spacing 0.02em
 
@@ -898,7 +900,6 @@ const outputs = computed(() =>
 	gap var(--tq-gap-control)
 
 .held-text
-	font-size 0.85em
 	color var(--tq-color-warning)
 
 .error
@@ -916,7 +917,6 @@ const outputs = computed(() =>
 .error-text
 	flex 1 1 0
 	min-width 0
-	font-size 0.85em
 	overflow hidden
 	text-overflow ellipsis
 	white-space nowrap

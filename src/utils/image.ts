@@ -140,3 +140,30 @@ export async function reencodeImage(
 		)
 	})
 }
+
+/**
+ * Pixel size of a JPEG / PNG from its header (no decode: a 61 MP frame costs
+ * a 1 MB read). null when the header can't be read.
+ */
+export async function imagePixelSize(blob: Blob): Promise<[number, number] | null> {
+	const view = new DataView(await blob.slice(0, 1 << 20).arrayBuffer())
+	if (view.byteLength < 24) return null
+	// PNG: signature, then IHDR with width / height.
+	if (view.getUint32(0) === 0x89504e47) return [view.getUint32(16), view.getUint32(20)]
+	if (view.getUint16(0) !== 0xffd8) return null
+	// JPEG: walk the segments to the frame header (SOF0…SOF15, not DHT / JPG / DAC).
+	let offset = 2
+	while (offset + 9 < view.byteLength) {
+		if (view.getUint8(offset) !== 0xff) return null
+		const marker = view.getUint8(offset + 1)
+		if (marker === 0xff) {
+			offset += 1
+			continue
+		}
+		if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+			return [view.getUint16(offset + 7), view.getUint16(offset + 5)]
+		}
+		offset += 2 + view.getUint16(offset + 2)
+	}
+	return null
+}

@@ -1618,7 +1618,7 @@ export const useProjectStore = defineStore('project', () => {
 		return /^exhibit$/i.test(preset.name.trim())
 	}
 
-	function addLayer(name: string): number {
+	function addLayer(name: string, opts: {exhibit?: boolean} = {}): number {
 		const id = newLayerId()
 		const layer: Layer = {id, name}
 		if (hasLayerFolders(project.assetLayout)) {
@@ -1630,7 +1630,10 @@ export const useProjectStore = defineStore('project', () => {
 			// Shown where it was made, and on the exhibition: the exhibit screens
 			// play the layers of a preset named "Exhibit" (src/exhibit/store.ts),
 			// so a new take hidden there would never reach the gallery.
-			if (preset !== activePreset.value && !isExhibitPreset(preset)) entry.hidden = true
+			// (`exhibit: false` — a guide such as a previz render — keeps it off there.)
+			const exhibited = opts.exhibit !== false && isExhibitPreset(preset)
+			if (opts.exhibit === false && isExhibitPreset(preset)) entry.hidden = true
+			else if (preset !== activePreset.value && !exhibited) entry.hidden = true
 			stackOf(preset).push(entry)
 			syncShown(preset)
 		}
@@ -1928,10 +1931,12 @@ export const useProjectStore = defineStore('project', () => {
 	 * Show / hide a layer in the active preset; its place in the list stays, and
 	 * so does whether it has a row in the timeline.
 	 */
-	function setLayerVisible(index: number, visible: boolean) {
+	function setLayerVisible(index: number, visible: boolean, presetName?: string) {
 		const layer = project.layers[index]
 		if (!layer || layer.deleted) return
-		const stack = stackOf(activePreset.value)
+		const preset = presetName === undefined ? activePreset.value : project.layerPresets.find(p => p.name === presetName)
+		if (!preset) throw new Error(`No layer preset named "${presetName}"`)
+		const stack = stackOf(preset)
 		const entry = stack.find(v => v.layerId === layer.id)
 		if (!entry) {
 			stack.push({layerId: layer.id, opacity: 1, mixBlendMode: 'normal', hidden: !visible})
@@ -1941,7 +1946,7 @@ export const useProjectStore = defineStore('project', () => {
 			if (visible) delete entry.hidden
 			else entry.hidden = true
 		}
-		syncShown(activePreset.value)
+		syncShown(preset)
 	}
 
 	function isLayerOnTimeline(index: number) {

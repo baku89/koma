@@ -4,6 +4,7 @@ import * as Tq from 'tweeq'
 import {computed} from 'vue'
 
 import {useCameraStore} from '@/stores/camera'
+import {usePostTransformStore} from '@/stores/postTransform'
 import {Shot, useProjectStore} from '@/stores/project'
 import {useViewportStore} from '@/stores/viewport'
 import {resolveAssetUrl} from '@/utils'
@@ -17,6 +18,7 @@ const props = defineProps<Props>()
 
 const project = useProjectStore()
 const viewport = useViewportStore()
+const postTransform = usePostTransformStore()
 const camera = useCameraStore()
 
 type Layer = ({type: 'jpg'; src: string} | {type: 'lv'}) & {
@@ -78,7 +80,7 @@ const layers = asyncComputed<Layer[]>(async () => {
 
 const style = computed(() => {
 	return {
-		transform: `scale(${project.viewport.zoom})`,
+		transform: postTransform.css(props.frame),
 	}
 })
 </script>

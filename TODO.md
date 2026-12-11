@@ -31,6 +31,12 @@
 
 - **Main 以外のレイヤーで撮影すると撮影コマが行方不明になる** — 症状の具体を確認（サムネイルが出ない / カメラアイコンが飛ぶ / 行ごと見えない）。候補: 撮影先レイヤーがアクティブなプリセットで Hide だと行ごと描かれない → 撮影先レイヤーは常に描く。
 
+## LED
+
+- **切削中とリグ移動中は Work Light を自動で点ける**（2026-12-11、ユーザーの希望「先々」）— `runCut` と rig の移動（シーケンスの rig ステップ、Go to Plan、`move_rig`）の間は `led.setMode('work')`、終わったら `leaveWorkLight()`。撮影の直前に `led` ステップが元の照明へ戻すのは今のまま。手動ジョグは対象にするか要相談。
+
+- **切削中にカメラを主軸へ向ける（Cut タブ › Watch、2026-12-11 実装・未検証）** — 実機で確認: 主軸の位置の仮定（world X = 撮影位置の mill Y = 100、Z = 0、高さ = ファイルの最深 Z）が合っているか、向きを変えた姿勢でカメラがミルやケーブルに当たらないか、戻ったあとの揺れが settle で収まるか。
+
 ## Box Rig（2026-10-18）
 
 - **4 点歪み補正を実機で通す（2026-10-25 実装、ハード無しで確認済み）** — (1) マーカーの実物に合わせてレチクルの `markerSize` と基準点を決める（立方体の中心を基準点に置くなら近い面は半径 − 30 mm 手前で少し大きく見える。面の距離を別に持たせるかはそこで決める）。(2) **Radii `400, 250`、Top pans `0, 90, -90`、Rolls `0, 90, -45` で合わせる**（2 半径 × (F/R/L × 3 roll + T × 3 pan) = 24 点。多ければ Rolls を `0, -45`、半径を 1 つにして Top の pan だけでも pan の項は出る）— B を回したときの中心ずれ（パン軸の偏心）は 1 半径・pan 0 の Top だけでは位置の誤差と区別できない（2026-10-25、ADDSUB「pan の項」「同じ視点で頭の角度だけ変えた点」）。そのあと別の場所（斜め上、半径 180）に Go to Plan して残差を見る。まだ外れるなら tilt の項（重力たわみ、cos/sin tilt）を足すか、点を増やして `rigDistortion.ts` の fit を RBF（thin-plate）に替える。(3) Pupil 回転と Local 移動で合わせ込む手触り（ジョグ量、レチクルの見やすさ）。(4) `shot.rig` は Work のままなので、校正後に古いショットを recall すると補正前の姿勢に戻る = 意図どおりか確認。
@@ -67,3 +73,11 @@
 
 - **koma の画面から実機で確認する**（接続、ライブビュー、撮影）。Tethr 単体と docs でしか試していない。
 - **フォーカスの操作を付ける**: Camera Control に `focusMode`（AF-S のままだとピントが合わないコマで撮れない）と、`runManualFocus` の相対送りのボタン。S9 は `focusDistance` が無いので、今の koma からはピントを動かせない（`App.vue` のキーも Plan / Lens も `focusDistance` 前提）。
+
+## Tools
+- `set_shots` with `overwrite` onto shots whose files have the same names loses the pictures: the replaced shots go to the trash ledger and the next save moves the files at those paths to `_trash/`, which are the new shots' files (2026-12-11: the Previz layer's 310 files all ended up in `_trash/Previz 2/`, the layer folder gone, the live shots pointing at nothing; copied back by hand). Write the new files under fresh names, or register them before the old ids are trashed.
+
+## シーケンス: pause マーカー（2026-12-11 実装、実機未確認）
+
+- 止まっている間にタイトルバーから Resume できるボタン（今は Shot Sequence パネルの Resume のみ）。
+- Auto run（手動シャッター起点）では止まらない（切削後にもともと人を待つ）。必要なら読み上げだけ足す。

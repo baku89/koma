@@ -52,13 +52,13 @@ export const useVideoImportStore = defineStore('videoImport', () => {
 			const existing = countShots(frame, layer, total)
 			const name = project.layer(layer).name
 			const what = total ? `${total} frames` : 'the frames'
-			const replace = existing > 0 ? `\n\n${existing} existing shot${existing > 1 ? 's' : ''} on "${name}" from #${frame} will be replaced.` : ''
+			const replace = existing > 0 ? `\n\n${existing} existing shot${existing > 1 ? 's' : ''} on "${name}" from ${frame}F will be replaced.` : ''
 			const via = source.reader === 'ffmpeg' ? 'ffmpeg' : 'this browser'
 			const ok = await ask(
 				`${file.name}: ${source.width}×${source.height}${
 					source.fps ? `, ${+source.fps.toFixed(3)} fps` : ''
 				}, read via ${via}.${replace}`,
-				{title: `Import ${what} as guide images on "${name}" from #${frame}?`, confirmLabel: 'Import'}
+				{title: `Import ${what} as guide images on "${name}" from ${frame}F?`, confirmLabel: 'Import'}
 			)
 			if (!ok) return 0
 

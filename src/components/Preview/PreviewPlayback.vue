@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, shallowRef, watch} from 'vue'
 
+import {usePostTransformStore} from '@/stores/postTransform'
 import {usePreviewCastStore} from '@/stores/previewCast'
 import {useProjectStore} from '@/stores/project'
 import {useViewportStore} from '@/stores/viewport'
@@ -10,6 +11,7 @@ import {applyLayerTransform} from '@/utils/layerTransform'
 
 const project = useProjectStore()
 const viewport = useViewportStore()
+const postTransform = usePostTransformStore()
 const cast = usePreviewCastStore()
 
 const canvas = shallowRef<HTMLCanvasElement | null>(null)
@@ -372,7 +374,7 @@ onUnmounted(() => {
 		class="PreviewPlayback"
 		:width="backing[0]"
 		:height="backing[1]"
-		:style="{transform: `scale(${project.viewport.zoom})`}"
+		:style="{transform: postTransform.css(viewport.previewFrame)}"
 	/>
 </template>
 

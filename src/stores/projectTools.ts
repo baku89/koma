@@ -3,10 +3,16 @@
  * looks like, for Claude Code and scripts before they change it. The write
  * side is the inbox ops (stores/inbox.ts, projectInboxOps.ts).
  */
-import {getAssetFilename} from '@/utils/assets'
+import {vec3} from 'linearly'
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
+import saferEval from 'safer-eval'
+
+import {getAssetFilename, registerDiskAsset, walkPath} from '@/utils/assets'
 import {readFileFromDirectory} from '@/utils/fileSystem'
 import {nativeDirPath} from '@/utils/nativePath'
 
+import {useCameraStore} from './camera'
 import {inboxOpNames} from './inbox'
 import {useProjectStore} from './project'
 import {registerTool} from './tools'
@@ -72,6 +78,70 @@ export function setupProjectTools() {
 	})
 
 	registerTool({
+		name: 'set_layer_visible',
+		description:
+			'Show or hide layers (the eye) in a layer preset: `preset` by name (default: the active one; the exhibition screens play what the preset named "Exhibit" shows). `layers` are layer ids. Returns the preset\'s shown layers after.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				layers: {type: 'array', items: {type: 'string'}, minItems: 1},
+				visible: {type: 'boolean'},
+				preset: {type: 'string'},
+			},
+			required: ['layers', 'visible'],
+			additionalProperties: false,
+		},
+		execute: async args => {
+			const ids = args.layers as string[]
+			const indices = ids.map(id => {
+				const i = project.layers.findIndex(l => l.id === id && !l.deleted)
+				if (i < 0) throw new Error(`no layer with id "${id}"`)
+				return i
+			})
+			const preset = typeof args.preset === 'string' ? args.preset : undefined
+			for (const i of indices) project.setLayerVisible(i, args.visible === true, preset)
+			const p = preset ? project.layerPresets.find(x => x.name === preset)! : project.layerPresets.find(x => x.id === project.activeLayerPreset)
+			return {preset: p?.name, shown: (p?.layers ?? []).map(l => project.layers.find(x => x.id === l.layerId)?.name)}
+		},
+	})
+
+	registerTool({
+		name: 'shoot_condition',
+		description:
+			"The project's shoot condition: a JS arrow function `({project, viewport, camera, timer}) => alerts`, evaluated continuously; each alert is a string (keeps the shutter closed) or `{level: 'crucial' | 'warn' | 'info', message}` (only crucial stops the shot). Returns the script; with `code`, replaces it first (rejected unless it evaluates to a function).",
+		inputSchema: {
+			type: 'object',
+			properties: {code: {type: 'string'}},
+			additionalProperties: false,
+		},
+		execute: (args: Record<string, unknown>) => {
+			if (typeof args.code === 'string') {
+				const fn = saferEval(args.code, {vec3})
+				if (typeof fn !== 'function') throw new Error('The code must evaluate to a function')
+				project.shootCondition = args.code
+			}
+			return {code: project.shootCondition}
+		},
+	})
+
+	registerTool({
+		name: 'get_camera',
+		description:
+			'The connected camera as it is now: model and every config it reports (aperture, shutterSpeed, iso, focusDistance (normalized 0–1), focalLength, whiteBalance…). Read-only; `connected: false` without a camera.',
+		inputSchema: {type: 'object', properties: {}, additionalProperties: false},
+		execute: async () => {
+			const tethr = useCameraStore().tethr as any
+			if (!tethr) return {connected: false}
+			return {
+				connected: true,
+				model: (await tethr.getModel?.().catch(() => null)) ?? null,
+				type: tethr.identifier?.type ?? null,
+				configs: await tethr.exportConfigs(),
+			}
+		},
+	})
+
+	registerTool({
 		name: 'get_shots',
 		description:
 			'The shots of a layer in from…to (inclusive; at most 500): frame, capture time, file names (jpg / lv / raw), camera configs and whatever the shot recorded (rig axes, cut, LED record). Frames without a shot are left out.',
@@ -109,6 +179,111 @@ export function setupProjectTools() {
 				})
 			}
 			return {layer: layerAt(layer), count: shots.length, truncated, shots}
+		},
+	})
+
+	registerTool({
+		name: 'add_layer',
+		description:
+			'Add a named layer (same as the Layers tab). Returns its id and its folder `dir`: image files for `set_shots` go there. `exhibit: false` keeps it hidden in the "Exhibit" preset (for guides such as a previz render; a new layer is otherwise shown on the exhibition screens).',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				name: {type: 'string', description: 'Layer name.'},
+				exhibit: {type: 'boolean', description: 'Show it in the "Exhibit" preset (default true).'},
+			},
+			required: ['name'],
+			additionalProperties: false,
+		},
+		execute: args => {
+			const name = String(args.name ?? '').trim()
+			if (!name) throw new Error('`name` is empty')
+			const index = project.addLayer(name, {exhibit: args.exhibit !== false})
+			const layer = project.layers[index]
+			return {index, id: layer.id, name: layer.name, dir: layer.dir ?? null, assetLayout: project.assetLayout}
+		},
+	})
+
+	registerTool({
+		name: 'set_shots',
+		description:
+			'Put image files that are already in the project folder on the timeline as shots of a layer (guides, renders, imported sequences). Each shot: `frame` (0-based), `jpg` and `lv` (paths from the project folder; `lv` is the preview, at most the project resolution, a separate file). Name the files `<layer dir>/<project>_<layer dir>_0001.jpg` / `.lv.jpg` (frame number, 4 digits) or the next save renames them. A cell that already has a shot is an error unless `overwrite` (the old shot goes to the trash). All or nothing; one undo step.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				layer: {type: 'string', description: 'Layer id (see get_project / add_layer).'},
+				shots: {
+					type: 'array',
+					items: {
+						type: 'object',
+						properties: {
+							frame: {type: 'integer', minimum: 0},
+							jpg: {type: 'string'},
+							lv: {type: 'string'},
+							source: {type: 'string', description: 'Where the image came from (shown in the tooltip).'},
+							sourceFrame: {type: 'integer'},
+						},
+						required: ['frame', 'jpg', 'lv'],
+						additionalProperties: false,
+					},
+				},
+				overwrite: {type: 'boolean', description: 'Replace shots already on those cells (default false).'},
+			},
+			required: ['layer', 'shots'],
+			additionalProperties: false,
+		},
+		execute: async args => {
+			const layer = layerIndex(args.layer)
+			if (project.layers[layer].deleted) throw new Error('`layer` is a deleted layer')
+			const root = project.directoryHandle
+			if (!root) throw new Error('the project has no folder yet')
+			const shots = args.shots as {frame: number; jpg: string; lv: string; source?: string; sourceFrame?: number}[]
+			if (!Array.isArray(shots) || shots.length === 0) throw new Error('`shots` is empty')
+			if (shots.length > 5000) throw new Error('at most 5000 shots per call')
+
+			const frames = new Set<number>()
+			for (const s of shots) {
+				if (!Number.isInteger(s.frame) || s.frame < 0) throw new Error(`shot \`frame\` must be an integer, 0 or more (got ${JSON.stringify(s.frame)})`)
+				if (frames.has(s.frame)) throw new Error(`frame ${s.frame} is given twice`)
+				frames.add(s.frame)
+			}
+			const taken = shots.filter(s => project.cellShot(s.frame, layer)).map(s => s.frame)
+			if (taken.length > 0 && !args.overwrite) {
+				throw new Error(`the layer already has shots at frame ${taken.slice(0, 10).join(', ')}${taken.length > 10 ? ', …' : ''} (pass overwrite)`)
+			}
+			// Every file has to be there before anything changes: a shot whose file is
+			// missing shows nothing and its save would fail.
+			const exists = async (path: unknown) => {
+				if (typeof path !== 'string' || !path || path.startsWith('/') || path.split('/').includes('..')) {
+					throw new Error(`not a path inside the project folder: ${JSON.stringify(path)}`)
+				}
+				try {
+					const {dir, name} = await walkPath(root, path, false)
+					await dir.getFileHandle(name)
+				} catch {
+					throw new Error(`no file "${path}" in the project folder`)
+				}
+			}
+			for (const s of shots) {
+				await exists(s.jpg)
+				await exists(s.lv)
+				if (s.lv === s.jpg) throw new Error(`frame ${s.frame}: \`lv\` and \`jpg\` are the same file`)
+			}
+			if (project.directoryHandle !== root) throw new Error('the project changed meanwhile')
+
+			project.beginInteraction()
+			try {
+				for (const s of shots) {
+					project.setShot(s.frame, layer, {
+						jpg: registerDiskAsset(s.jpg, root),
+						lv: registerDiskAsset(s.lv, root),
+						...(s.source === undefined ? {} : {source: {file: s.source, frame: s.sourceFrame ?? s.frame}}),
+					})
+				}
+			} finally {
+				project.endInteraction()
+			}
+			return {layer: layerAt(layer), set: shots.length, replaced: taken}
 		},
 	})
 

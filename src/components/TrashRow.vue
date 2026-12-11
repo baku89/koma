@@ -53,7 +53,7 @@ const where = computed(() => {
 				icon="mdi:backup-restore"
 				narrow
 				subtle
-				:tooltip="`Restore to frame ${take.frame} (swaps with the current take there)`"
+				:tooltip="`Restore to ${take.frame}F (swaps with the current take there)`"
 				@click="$emit('restore')"
 			/>
 			<Tq.InputButton

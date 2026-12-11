@@ -23,6 +23,8 @@ export interface ExportLayer {
 export interface ExportFrame {
 	/** Bottom to top. */
 	layers: ExportLayer[]
+	/** Crop and roll of the whole frame (stores/postTransform.ts), about the centre. */
+	post?: {zoom: number; roll: number}
 }
 
 export interface ExportVideoOptions {
@@ -33,6 +35,8 @@ export interface ExportVideoOptions {
 	onProgress?: (done: number, total: number) => void
 	onCodec?: (codec: 'avc' | 'vp9' | 'av1') => void
 	signal?: AbortSignal
+	/** Sound cut to the film's length (utils/mp4.ts `EncodeOptions.audio`). */
+	audio?: {sampleRate: number; channels: Float32Array[]}
 }
 
 const compositeOperation: Record<ExportBlendMode, GlobalCompositeOperation> = {
@@ -94,10 +98,17 @@ export async function exportFramesToMp4(
 			ctx.globalCompositeOperation = 'source-over'
 			ctx.fillStyle = '#000'
 			ctx.fillRect(0, 0, width, height)
+			const post = frame.post
 			for (const {bmp, layer} of bitmaps) {
 				ctx.globalAlpha = layer.opacity
 				ctx.globalCompositeOperation = compositeOperation[layer.mixBlendMode] ?? 'source-over'
 				ctx.save()
+				if (post && (post.zoom !== 1 || post.roll !== 0)) {
+					ctx.translate(width / 2, height / 2)
+					ctx.rotate((post.roll * Math.PI) / 180)
+					ctx.scale(post.zoom, post.zoom)
+					ctx.translate(-width / 2, -height / 2)
+				}
 				applyLayerTransform(ctx, layer.transform, width, height)
 				drawContain(ctx, bmp, width, height)
 				ctx.restore()
@@ -121,6 +132,7 @@ export async function exportFramesToMp4(
 		onProgress: opts.onProgress,
 		onCodec: opts.onCodec,
 		signal: opts.signal,
+		audio: opts.audio,
 	})
 }
 
@@ -136,22 +148,76 @@ export function exportVideoFilename(
 	return `${safe}_${pad(from)}-${pad(to)}_${fps}fps.mp4`
 }
 
-/** Hand the file to the user: the save dialog when there is one, else a download. */
-export async function saveBlobAs(blob: Blob, suggestedName: string) {
-	if (typeof window.showSaveFilePicker === 'function') {
+/**
+ * Ask where to save **before** the long work starts: the picker needs a user
+ * gesture, and the click that confirmed the dialog has long expired by the
+ * time a film is encoded ("Must be handling a user gesture"). Returns the
+ * function that writes the finished file there; without a picker (or when it
+ * refuses) that function downloads the file instead. Null: the user cancelled.
+ */
+export async function pickSaveTarget(
+	suggestedName: string
+): Promise<((blob: Blob) => Promise<void>) | null> {
+	const download = async (blob: Blob) => {
+		const url = URL.createObjectURL(blob)
+		const a = document.createElement('a')
+		a.href = url
+		a.download = suggestedName
+		a.click()
+		setTimeout(() => URL.revokeObjectURL(url), 10_000)
+	}
+	if (typeof window.showSaveFilePicker !== 'function') return download
+	try {
 		const handle = await window.showSaveFilePicker({
 			suggestedName,
 			types: [{description: 'MP4 video', accept: {'video/mp4': ['.mp4']}}],
 		})
-		const w = await handle.createWritable()
-		await w.write(blob)
-		await w.close()
-		return
+		return async (blob: Blob) => {
+			const w = await handle.createWritable()
+			await w.write(blob)
+			await w.close()
+		}
+	} catch (e) {
+		if (e instanceof DOMException && e.name === 'AbortError') return null
+		// No gesture left, or the picker is blocked: fall back to a download.
+		return download
 	}
-	const url = URL.createObjectURL(blob)
-	const a = document.createElement('a')
-	a.href = url
-	a.download = suggestedName
-	a.click()
-	setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+/** Hand the file to the user: the save dialog when there is one, else a download. */
+export async function saveBlobAs(blob: Blob, suggestedName: string) {
+	const save = await pickSaveTarget(suggestedName)
+	await save?.(blob)
+}
+
+/**
+ * The part of a sound file that plays under `seconds` of film starting
+ * `offset` seconds into the file (negative: the film starts before the
+ * sound), as planar PCM; silence where the file does not reach. Decoded on
+ * the page (a worker has no audio decoder).
+ */
+export async function cutAudio(
+	file: Blob,
+	offset: number,
+	seconds: number
+): Promise<{sampleRate: number; channels: Float32Array[]}> {
+	const ctx = new AudioContext()
+	try {
+		const buffer = await ctx.decodeAudioData(await file.arrayBuffer())
+		const rate = buffer.sampleRate
+		const length = Math.max(1, Math.round(seconds * rate))
+		const first = Math.round(offset * rate)
+		const channels: Float32Array[] = []
+		for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++) {
+			const src = buffer.getChannelData(c)
+			const out = new Float32Array(length)
+			const from = Math.max(0, first)
+			const to = Math.min(src.length, first + length)
+			if (to > from) out.set(src.subarray(from, to), from - first)
+			channels.push(out)
+		}
+		return {sampleRate: rate, channels}
+	} finally {
+		void ctx.close()
+	}
 }

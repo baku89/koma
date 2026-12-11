@@ -5,6 +5,7 @@ import {useTweeq} from 'tweeq'
 import {computed, ref, shallowRef, watch} from 'vue'
 
 import {useCameraStore} from '@/stores/camera'
+import {usePostTransformStore} from '@/stores/postTransform'
 import {usePreviewOverlaysStore} from '@/stores/previewOverlays'
 import {useProjectStore} from '@/stores/project'
 import {useShootAlertsStore} from '@/stores/shootAlerts'
@@ -21,6 +22,7 @@ const Tq = useTweeq()
 const project = useProjectStore()
 const camera = useCameraStore()
 const viewport = useViewportStore()
+const postTransform = usePostTransformStore()
 const shootAlerts = useShootAlertsStore()
 const previewOverlays = usePreviewOverlaysStore()
 const timeline = useTimelineStore()
@@ -34,6 +36,16 @@ const settingsOpen = ref(false)
 const alertsDismissed = ref(false)
 
 const hasAlerts = computed(() => shootAlerts.alerts.length > 0)
+
+// Crucial alerts keep the shutter closed; the others are only pointed out.
+const ALERT_ICONS = {
+	crucial: 'material-symbols:error',
+	warn: 'material-symbols:warning',
+	info: 'material-symbols:info',
+} as const
+
+/** The gravest level among the alerts: it colours the pane's button. */
+const alertLevel = computed(() => shootAlerts.alerts[0]?.level ?? 'info')
 const alertsOpen = computed(
 	() => hasAlerts.value && !settingsOpen.value && !alertsDismissed.value
 )
@@ -90,6 +102,7 @@ const frameStyles = computed(() => {
 		width: project.resolution[0] + 'px',
 		height: project.resolution[1] + 'px',
 		transform: `${matrix}`,
+		'--overhang': overhang.value + 'px',
 	}
 })
 
@@ -116,6 +129,25 @@ Tq.actions.register([
 	},
 ])
 
+// Preview Zoom is the crop of the delivered picture: the frame is what is
+// kept, the rest of the captured picture shows dimmed around it. The circle
+// through the frame's corners is what the frame sweeps when the picture is
+// rolled in post: the picture has to cover it for any roll angle (an ellipse
+// here, the overlay's box is 1 x 1 whatever the aspect).
+const rollCircle = computed(() => {
+	if (!(project.viewport.zoom > 1)) return null
+	const [w, h] = project.resolution
+	const diagonal = Math.hypot(w, h)
+	return {rx: diagonal / (2 * w), ry: diagonal / (2 * h)}
+})
+
+/** How far the zoomed picture reaches past the frame (frame px): the dimmer covers that. */
+const overhang = computed(() => {
+	const [w, h] = project.resolution
+	const zoom = Math.max(project.viewport.zoom, postTransform.at(viewport.previewFrame).zoom)
+	return Math.ceil(((zoom - 1) / 2) * Math.max(w, h)) + 2
+})
+
 const tint = computed(
 	() =>
 		viewport.enableOnionskin &&
@@ -131,11 +163,16 @@ async function onDblclick(e: MouseEvent) {
 
 	const {offsetX, offsetY} = e
 	const {resolution} = project
-	let pos: vec2 = [offsetX / resolution[0], offsetY / resolution[1]]
-
-	const xform = mat2d.scaling(1 / project.viewport.zoom, [0.5, 0.5])
-
-	pos = vec2.transformMat2d(pos, xform)
+	// Undo the frame's crop and roll (stores/postTransform.ts): the click is on
+	// the picture as shown, the camera wants it on the picture as shot.
+	const post = postTransform.at(project.captureShot.frame)
+	const centre: vec2 = [resolution[0] / 2, resolution[1] / 2]
+	const xform = mat2d.mul(
+		mat2d.scaling(1 / post.zoom, centre),
+		mat2d.rotation(-post.roll, centre)
+	)
+	const px = vec2.transformMat2d([offsetX, offsetY], xform)
+	const pos: vec2 = [px[0] / resolution[0], px[1] / resolution[1]]
 
 	await tethr.setAutoFocusFrameCenter(pos)
 	await tethr.runAutoFocus()
@@ -190,6 +227,21 @@ async function onDblclick(e: MouseEvent) {
 				preserveAspectRatio="none"
 				v-html="project.viewport.overlay"
 			/>
+			<svg
+				v-if="rollCircle"
+				class="view-overlay roll-circle"
+				viewBox="0 0 1 1"
+				preserveAspectRatio="none"
+			>
+				<ellipse
+					class="line"
+					cx="0.5"
+					cy="0.5"
+					:rx="rollCircle.rx"
+					:ry="rollCircle.ry"
+					stroke-dasharray="6 6"
+				/>
+			</svg>
 			<!-- Overlays other parts of the app put up (stores/previewOverlays.ts) -->
 			<svg
 				v-for="(svg, i) in previewOverlays.overlays"
@@ -258,14 +310,21 @@ async function onDblclick(e: MouseEvent) {
 						/>
 					</Tq.Parameter>
 										<Tq.Parameter
+						label="Post Roll"
+						icon="material-symbols:rotate-right"
+						hint="Show each frame with the roll and zoom planned for it in post (the frame's plan). Off: the picture as the camera has it, at Preview Zoom."
+					>
+						<Tq.InputSwitch v-model="postTransform.enabled" />
+					</Tq.Parameter>
+					<Tq.Parameter
 						label="Preview Zoom"
 						icon="material-symbols:zoom-in"
-						hint="Magnify the preview"
+						hint="Crop of the final picture: the frame is what is kept, the rest of the captured picture is dimmed around it. The dashed circle is what the frame sweeps when the picture is rolled in post."
 					>
 						<Tq.InputNumber
 							v-model="project.viewport.zoom"
 							:min="1"
-							:max="1.5"
+							:max="4"
 							:step="0.05"
 						/>
 					</Tq.Parameter>
@@ -275,17 +334,17 @@ async function onDblclick(e: MouseEvent) {
 			<Tq.PaneExpandable
 				v-if="hasAlerts"
 				class="alerts"
-				:class="{collapsedAlert: !alertsOpen}"
-				icon="material-symbols:error"
+				:class="[{collapsedAlert: !alertsOpen}, alertLevel]"
+				:icon="ALERT_ICONS[alertLevel]"
 				placement="bottom-end"
 				persistent
 				:open="alertsOpen"
 				@update:open="onAlertsToggle($event)"
 			>
 				<ul class="alert-list">
-					<li v-for="(alert, i) in shootAlerts.alerts" :key="i">
-						<Tq.Icon icon="material-symbols:error" />
-						<span>{{ alert }}</span>
+					<li v-for="(alert, i) in shootAlerts.alerts" :key="i" :class="alert.level">
+						<Tq.Icon :icon="ALERT_ICONS[alert.level]" />
+						<span>{{ alert.message }}</span>
 					</li>
 				</ul>
 			</Tq.PaneExpandable>
@@ -314,7 +373,7 @@ async function onDblclick(e: MouseEvent) {
 		display block
 		position absolute
 		inset 0
-		outline 600px solid var(--tq-color-background)
+		outline var(--overhang, 600px) solid var(--tq-color-background)
 		pointer-events none
 		z-index 10
 		opacity 0.7
@@ -349,6 +408,14 @@ async function onDblclick(e: MouseEvent) {
 		fill none
 		vector-effect non-scaling-stroke
 		opacity 0.2
+
+	// Around the frame, over the dimmed rest of the picture.
+	&.roll-circle
+		overflow visible
+		z-index 11
+
+		.line
+			opacity 0.6
 
 	.letterbox
 		stroke none
@@ -423,8 +490,23 @@ async function onDblclick(e: MouseEvent) {
 	.iconify
 		color var(--tq-color-error)
 
-// When there are alerts but the pane is collapsed, flag the round button red.
+	li.warn .iconify
+		color var(--tq-color-warning)
+
+	li.info .iconify
+		color var(--tq-color-text-mute)
+
+// When there are alerts but the pane is collapsed, flag the round button in
+// the colour of the gravest one.
 :deep(.alerts.collapsedAlert .button)
 	color var(--tq-color-error)
 	border-color var(--tq-color-error)
+
+:deep(.alerts.collapsedAlert.warn .button)
+	color var(--tq-color-warning)
+	border-color var(--tq-color-warning)
+
+:deep(.alerts.collapsedAlert.info .button)
+	color var(--tq-color-text-mute)
+	border-color var(--tq-color-border)
 </style>

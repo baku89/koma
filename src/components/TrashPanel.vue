@@ -85,8 +85,6 @@ function restoreOrigin(t: TrashedShot) {
 	display flex
 	flex-direction column
 	gap var(--tq-gap-group)
-	max-height 24em
-	overflow-y auto
 	padding 0 0 var(--tq-gap-group) var(--tq-gap-section)
 
 .more

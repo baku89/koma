@@ -19,7 +19,28 @@ interface Stores {
 	tracker: ReturnType<typeof useTrackerStore>
 }
 
-type CanShootFn = (stores: Stores) => string[]
+/**
+ * How much an alert matters: `crucial` keeps the shutter closed, `warn` and
+ * `info` are only shown (something changed that is worth a look; a note).
+ */
+export type ShootAlertLevel = 'crucial' | 'warn' | 'info'
+
+export interface ShootAlert {
+	level: ShootAlertLevel
+	message: string
+}
+
+/** What a condition may return: a bare string is a crucial alert. */
+export type ShootAlertLike = string | ShootAlert
+
+type CanShootFn = (stores: Stores) => ShootAlertLike[]
+
+const LEVELS: ShootAlertLevel[] = ['crucial', 'warn', 'info']
+
+function toAlert(a: ShootAlertLike): ShootAlert {
+	if (typeof a === 'string') return {level: 'crucial', message: a}
+	return {level: LEVELS.includes(a.level) ? a.level : 'crucial', message: String(a.message)}
+}
 
 export const useShootAlertsStore = defineStore('shootAlerts', () => {
 	const project = useProjectStore()
@@ -37,36 +58,44 @@ export const useShootAlertsStore = defineStore('shootAlerts', () => {
 	 * evaluated after the user's condition. Each returns the reasons the
 	 * shutter should refuse right now, or an empty array.
 	 */
-	const providers = shallowRef<(() => string[])[]>([])
+	const providers = shallowRef<(() => ShootAlertLike[])[]>([])
 
-	function registerAlertProvider(fn: () => string[]) {
+	function registerAlertProvider(fn: () => ShootAlertLike[]) {
 		providers.value = [...providers.value, fn]
 		return () => {
 			providers.value = providers.value.filter(p => p !== fn)
 		}
 	}
 
-	const alerts = computed(() => {
-		let list: string[]
+	const alerts = computed<ShootAlert[]>(() => {
+		let list: ShootAlert[]
+		const error = (e: unknown): ShootAlert => ({
+			level: 'crucial',
+			message: 'Shoot condition error: ' + (e instanceof Error ? e.message : String(e)),
+		})
 		try {
-			list = canCheckShoot.value({project, viewport, camera, timer, tracker})
+			list = canCheckShoot.value({project, viewport, camera, timer, tracker}).map(toAlert)
 		} catch (e) {
 			// The shoot condition is user-editable JS and may throw (e.g. when a
 			// koma has no tracker info). Surface the error as an alert instead of
 			// letting it crash the preview render and block seeking.
-			list = ['Shoot condition error: ' + (e instanceof Error ? e.message : String(e))]
+			list = [error(e)]
 		}
 		for (const provider of providers.value) {
 			try {
-				list = list.concat(provider())
+				list = list.concat(provider().map(toAlert))
 			} catch (e) {
-				list.push('Shoot condition error: ' + (e instanceof Error ? e.message : String(e)))
+				list.push(error(e))
 			}
 		}
-		return list
+		// Stable sort: what keeps the shutter closed first.
+		return LEVELS.flatMap(level => list.filter(a => a.level === level))
 	})
 
-	const canShoot = computed(() => alerts.value.length === 0)
+	/** The alerts that keep the shutter closed. */
+	const blocking = computed(() => alerts.value.filter(a => a.level === 'crucial'))
+
+	const canShoot = computed(() => blocking.value.length === 0)
 
 	// Bumped whenever a shoot is blocked by these alerts. The preview watches it
 	// to re-reveal the (possibly user-collapsed) alert pane so the reason the
@@ -80,6 +109,7 @@ export const useShootAlertsStore = defineStore('shootAlerts', () => {
 
 	return {
 		alerts,
+		blocking,
 		canShoot,
 		revealNonce,
 		requestReveal,

@@ -607,7 +607,18 @@ export class FluidNCClient extends EventEmitter<Events> {
 				this.off('disconnect', onDisconnect)
 			}
 			const waiter = (s: MachineStatus) => {
-				if (!predicate(s)) return
+				// A predicate that throws (waitIdle on an alarm) ends the wait with
+				// that error: left to escape into the status dispatch it settled
+				// nothing, and the caller waited for ever.
+				let done: boolean
+				try {
+					done = predicate(s)
+				} catch (e) {
+					cleanup()
+					reject(e)
+					return
+				}
+				if (!done) return
 				cleanup()
 				resolve(s)
 			}

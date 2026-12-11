@@ -25,6 +25,68 @@ export interface EncodeOptions {
 	/** Which codec the encoder settled on (`avc` = H.264, playable anywhere). */
 	onCodec?: (codec: 'avc' | 'vp9' | 'av1') => void
 	signal?: AbortSignal
+	/**
+	 * Sound for the film, already cut to its length: one Float32Array per
+	 * channel (planar PCM, −1…1), starting at the first frame. Encoded as AAC.
+	 */
+	audio?: {sampleRate: number; channels: Float32Array[]}
+}
+
+/** AAC where the browser encodes it (plays anywhere), else Opus. */
+async function audioCodec(sampleRate: number, numberOfChannels: number) {
+	for (const [codec, mux] of [
+		['mp4a.40.2', 'aac'],
+		['opus', 'opus'],
+	] as const) {
+		const config = {codec, sampleRate, numberOfChannels, bitrate: 192_000}
+		try {
+			if ((await AudioEncoder.isConfigSupported(config)).supported) return {config, mux}
+		} catch {
+			// not this one
+		}
+	}
+	return null
+}
+
+/** Encode planar PCM into the muxer's audio track. */
+async function encodeAudio(
+	muxer: Muxer<ArrayBufferTarget>,
+	audio: {sampleRate: number; channels: Float32Array[]},
+	config: AudioEncoderConfig,
+	signal?: AbortSignal
+) {
+	let error: unknown = null
+	const encoder = new AudioEncoder({
+		output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+		error: e => {
+			error = e
+		},
+	})
+	const numberOfChannels = audio.channels.length
+	encoder.configure(config)
+	const total = audio.channels[0].length
+	const STEP = 8192
+	for (let at = 0; at < total; at += STEP) {
+		if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+		if (error) throw error
+		const n = Math.min(STEP, total - at)
+		const data = new Float32Array(n * numberOfChannels)
+		audio.channels.forEach((ch, c) => data.set(ch.subarray(at, at + n), c * n))
+		const chunk = new AudioData({
+			format: 'f32-planar',
+			sampleRate: audio.sampleRate,
+			numberOfFrames: n,
+			numberOfChannels,
+			timestamp: Math.round((at / audio.sampleRate) * 1_000_000),
+			data,
+		})
+		encoder.encode(chunk)
+		chunk.close()
+		while (encoder.encodeQueueSize > 16) await new Promise(r => setTimeout(r, 5))
+	}
+	await encoder.flush()
+	encoder.close()
+	if (error) throw error
 }
 
 /**
@@ -70,7 +132,9 @@ export async function fitH264Size(
 	fps = 30
 ): Promise<[number, number] | null> {
 	const long = Math.max(width, height)
-	const ladder = [long, 4096, 3840, 2560, 1920, 1280].filter((v, i, a) => v <= long && a.indexOf(v) === i)
+	// 3456 / 3072: a 3:2 picture is refused above 2304 px of height (Chrome
+	// 155, Apple Silicon), so 3840 × 2560 fails where 3456 × 2304 may pass.
+	const ladder = [long, 4096, 3840, 3456, 3072, 2560, 1920, 1280].filter((v, i, a) => v <= long && a.indexOf(v) === i)
 	for (const cap of ladder) {
 		const s = cap / long
 		const w = even(width * s)
@@ -119,11 +183,17 @@ export async function encodeTakesToMp4(
 	if (!chosen || !config) throw new Error('No supported video encoder (H.264 / VP9 / AV1)')
 	opts.onCodec?.(chosen.mux)
 
+	const sound =
+		opts.audio && opts.audio.channels.length > 0 && opts.audio.channels[0].length > 0
+			? await audioCodec(opts.audio.sampleRate, opts.audio.channels.length)
+			: null
 	const muxer = new Muxer({
 		target: new ArrayBufferTarget(),
 		video: {codec: chosen.mux, width, height},
+		...(sound ? {audio: {codec: sound.mux, sampleRate: opts.audio!.sampleRate, numberOfChannels: opts.audio!.channels.length}} : {}),
 		fastStart: 'in-memory',
 	})
+	if (sound) await encodeAudio(muxer, opts.audio!, sound.config, opts.signal)
 
 	let error: unknown = null
 	const encoder = new VideoEncoder({

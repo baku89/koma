@@ -30,6 +30,7 @@ import {fitContain} from '@/utils/fit'
 import {applyLayerTransform, type LayerTransform} from '@/utils/layerTransform'
 
 import {useCameraStore} from './camera'
+import {applyPostTransform, type PostTransform, usePostTransformStore} from './postTransform'
 import {useProjectStore} from './project'
 import {useRelayStore} from './relay'
 import {useViewportStore} from './viewport'
@@ -64,6 +65,7 @@ interface CastKoma {
 export const usePreviewCastStore = defineStore('previewCast', () => {
 	const project = useProjectStore()
 	const viewport = useViewportStore()
+	const postTransform = usePostTransformStore()
 	const camera = useCameraStore()
 	const relay = useRelayStore()
 
@@ -128,7 +130,7 @@ export const usePreviewCastStore = defineStore('previewCast', () => {
 			playing: viewport.isPlaying,
 			covered,
 			frame: viewport.previewFrame,
-			zoom: project.viewport.zoom,
+			post: postTransform.at(viewport.previewFrame),
 			komas: komas.filter((k): k is CastKoma => k !== null),
 		}
 	})
@@ -217,7 +219,7 @@ export const usePreviewCastStore = defineStore('previewCast', () => {
 		c.drawImage(src, r.x, r.y, r.width, r.height)
 	}
 
-	function drawKoma(koma: CastKoma, zoom: number) {
+	function drawKoma(koma: CastKoma, post: PostTransform) {
 		if (!ctx || !gctx) return
 		const [w, h] = size.value
 		gctx.globalAlpha = 1
@@ -248,13 +250,17 @@ export const usePreviewCastStore = defineStore('previewCast', () => {
 		}
 		ctx.globalAlpha = koma.opacity
 		ctx.globalCompositeOperation = koma.tint ? 'screen' : 'source-over'
-		drawZoomed(group, zoom)
+		drawPost(group, post)
 	}
 
-	function drawZoomed(src: HTMLCanvasElement, zoom: number) {
+	/** Cropped and rolled like the Preview (stores/postTransform.ts). */
+	function drawPost(src: HTMLCanvasElement, post: PostTransform) {
 		if (!ctx) return
 		const [w, h] = size.value
-		ctx.drawImage(src, (w - w * zoom) / 2, (h - h * zoom) / 2, w * zoom, h * zoom)
+		ctx.save()
+		applyPostTransform(ctx, post, w, h)
+		ctx.drawImage(src, 0, 0, w, h)
+		ctx.restore()
 	}
 
 	/**
@@ -290,16 +296,16 @@ export const usePreviewCastStore = defineStore('previewCast', () => {
 			dirty = false
 			return
 		}
-		const {komas, playing, zoom} = scene.value
+		const {komas, playing, post} = scene.value
 		ctx.globalAlpha = 1
 		ctx.globalCompositeOperation = 'source-over'
 		ctx.fillStyle = 'black'
 		ctx.fillRect(0, 0, w, h)
-		for (const koma of komas) drawKoma(koma, zoom)
+		for (const koma of komas) drawKoma(koma, post)
 		if (playing && playback) {
 			ctx.globalAlpha = 1
 			ctx.globalCompositeOperation = 'source-over'
-			drawZoomed(playback, zoom)
+			drawPost(playback, post)
 		}
 		dirty = false
 		lastDraw = performance.now()

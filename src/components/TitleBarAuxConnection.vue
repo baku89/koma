@@ -124,7 +124,6 @@ const rows = computed(() => [
 	grid-template-columns min-content max-content 1fr
 	gap 0.4em 0.6em
 	align-items baseline
-	font-size 0.9em
 
 	li
 		display grid

@@ -1,4 +1,4 @@
-;({camera}) => {
+;({camera, project}) => {
 	const alerts = []
 
 	if (!camera.tethr) {
@@ -18,6 +18,26 @@
 		if (config.writable && config.value === 'auto') {
 			alerts.push(`${name} must not be set to auto`)
 		}
+	}
+
+	// Exposure that differs from the shot before the capture slot is only
+	// pointed out: a string keeps the shutter closed, {level: 'warn' | 'info',
+	// message} is shown without stopping the shot.
+	const {frame, layer} = project.captureShot
+	for (let f = frame - 1; f >= 0; f--) {
+		const prev = project.komas[f]?.shots[layer]?.cameraConfigs
+		if (!prev) continue
+		for (const name of ['aperture', 'shutterSpeed', 'iso', 'exposureComp']) {
+			const now = camera[name]?.value
+			if (prev[name] == null || now == null) continue
+			if (`${prev[name]}` !== `${now}`) {
+				alerts.push({
+					level: 'warn',
+					message: `${name} is ${now}, was ${prev[name]} at ${f}F`,
+				})
+			}
+		}
+		break
 	}
 
 	return alerts

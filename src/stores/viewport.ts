@@ -182,7 +182,7 @@ export const useViewportStore = defineStore('viewport', () => {
 		const moving = shotsAtOrAfter(project.komas, to + 1, layer)
 		if (moving > 0) {
 			const name = project.layer(layer).name
-			const where = from === to ? `#${from}` : `#${from}–${to}`
+			const where = from === to ? `${from}F` : `${from}F–${to}F`
 			const what = moving === 1 ? '1 shot' : `${moving} shots`
 			const ok = await ask(
 				`${what} after it move earlier on this layer (their files are renamed on the next save). Use Cut (⌘X) to blank the cells without moving anything.`,
@@ -237,7 +237,7 @@ export const useViewportStore = defineStore('viewport', () => {
 		const result = await Tq.modal.prompt(
 			{frames: current},
 			{frames: {type: 'number', min: 1, step: 1}},
-			{title: `Hold #${origin.frame}`}
+			{title: `Hold ${origin.frame}F`}
 		)
 		const hold = Math.floor(result?.frames ?? current)
 		if (!Number.isFinite(hold) || hold < 1) return
@@ -254,7 +254,7 @@ export const useViewportStore = defineStore('viewport', () => {
 			const what = moving === 1 ? '1 shot' : `${moving} shots`
 			const ok = await ask(
 				`${what} after it move later on this layer (their files are renamed on the next save).`,
-				{title: `Hold #${originFrame} on "${name}" for ${hold} frames?`, confirmLabel: 'Hold'}
+				{title: `Hold ${originFrame}F on "${name}" for ${hold} frames?`, confirmLabel: 'Hold'}
 			)
 			if (!ok) return
 		}
