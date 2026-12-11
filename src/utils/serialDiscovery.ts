@@ -43,6 +43,12 @@ export interface SerialFamily {
 	 * block a port.
 	 */
 	holder(port: SerialPort): string | null
+	/**
+	 * Asked only after every family without it has turned the port down, in
+	 * whatever order they registered: for a device nothing depends on (a knob),
+	 * whose probe must not be the first thing to open a machine's port.
+	 */
+	last?: boolean
 }
 
 /**
@@ -96,6 +102,12 @@ let rerun = false
 
 export function registerSerialFamily(family: SerialFamily) {
 	families.set(family.id, family)
+}
+
+/** The families in the order they are offered a port. */
+function familiesInOrder(): SerialFamily[] {
+	const all = [...families.values()]
+	return [...all.filter(f => !f.last), ...all.filter(f => f.last)]
 }
 
 export function getSerialFamily(id: string): SerialFamily | undefined {
@@ -195,8 +207,36 @@ export function discoverSerialPorts(): Promise<void> {
 		} while (rerun)
 	})().finally(() => {
 		running = null
+		scheduleRetry()
 	})
 	return running
+}
+
+/**
+ * A probe that fails once is not asked again in the same run, but the failure
+ * is often passing: right after a reload the previous page may not have let
+ * go of the port yet, and a board that reset as its port opened may still be
+ * booting. So while a granted port has no owner and a family still looks for
+ * a device, discovery runs again a few times, rejections forgotten. Only
+ * ports nobody has open are touched. The count starts over when a port is
+ * plugged in.
+ */
+const RETRY_DELAYS = [4000, 12000]
+let retriesDone = 0
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+
+function scheduleRetry() {
+	if (retryTimer !== undefined || retriesDone >= RETRY_DELAYS.length) return
+	const pending =
+		grantedSerialPorts.value.some(port => !liveOwner(port)) &&
+		[...families.values()].some(f => f.wants())
+	if (!pending) return
+	retryTimer = setTimeout(() => {
+		retryTimer = undefined
+		retriesDone++
+		resetRejections()
+		void discoverSerialPorts()
+	}, RETRY_DELAYS[retriesDone])
 }
 
 /**
@@ -234,7 +274,7 @@ async function discoverOnce() {
 	if (!ports) return
 	for (const port of ports) {
 		if (liveOwner(port)) continue
-		await offerPort(port, [...families.values()], true)
+		await offerPort(port, familiesInOrder(), true)
 	}
 }
 
@@ -366,7 +406,7 @@ export async function requestSerialPort(
 
 	const candidates = [
 		...(preferred ? [preferred] : []),
-		...[...families.values()].filter(f => f.id !== preferred?.id),
+		...familiesInOrder().filter(f => f.id !== preferred?.id),
 	]
 	const {family, stuck, reason} = await offerPort(port, candidates, false)
 	return family
@@ -376,6 +416,7 @@ export async function requestSerialPort(
 
 if (typeof navigator !== 'undefined' && 'serial' in navigator) {
 	navigator.serial.addEventListener('connect', () => {
+		retriesDone = 0
 		void discoverSerialPorts()
 	})
 }

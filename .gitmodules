@@ -7,3 +7,6 @@
 [submodule "dev_modules/ws-fanout"]
 	path = dev_modules/ws-fanout
 	url = https://github.com/baku89/ws-fanout.git
+[submodule "dev_modules/detent-dial"]
+	path = dev_modules/detent-dial
+	url = https://github.com/baku89/detent-dial

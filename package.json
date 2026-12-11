@@ -26,7 +26,7 @@
 	],
 	"main": "build/electron/main.js",
 	"devDependencies": {
-		"@baku89/pave": "^0.4.1",
+		"@baku89/pave": "^1.1.0",
 		"@eslint/eslintrc": "^3.3.5",
 		"@eslint/js": "^9.39.4",
 		"@types/dateformat": "^5.0.2",
@@ -58,7 +58,7 @@
 		"globals": "^15",
 		"howler": "^2.2.4",
 		"idb-keyval": "^6.2.2",
-		"linearly": "^0.32.0",
+		"linearly": "^0.39.0",
 		"lodash-es": "^4.17.21",
 		"p-sleep": "^1.1.0",
 		"paper": "^0.12.18",
@@ -87,6 +87,7 @@
 	"dependencies": {
 		"@modelcontextprotocol/sdk": "^1.32.1",
 		"bndr-js": "^0.18.7",
+		"geome": "^0.4.0",
 		"mp4-muxer": "^5.2.2",
 		"osc-js": "^2.4.1",
 		"ws": "^8.18.1",

@@ -141,6 +141,15 @@ export function createConfig({electron = false}: KomaConfigOptions = {}): UserCo
 				),
 			},
 			{
+				find: 'detent-dial',
+				replacement: fileURLToPath(
+					new URL(
+						'./dev_modules/detent-dial/web/src/lib/index.ts',
+						import.meta.url
+					)
+				),
+			},
+			{
 				find: 'tethr',
 				replacement: fileURLToPath(
 					new URL('./dev_modules/tethr/core/src', import.meta.url)

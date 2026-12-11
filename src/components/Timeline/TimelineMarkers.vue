@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {Rect} from '@baku89/pave'
 import * as Bndr from 'bndr-js'
+import {Rect} from 'geome'
 import {scalar, vec2} from 'linearly'
 import {clamp, range as _range} from 'lodash-es'
 import {useBndr} from 'tweeq'

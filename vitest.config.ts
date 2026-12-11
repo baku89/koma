@@ -12,6 +12,15 @@ export default defineConfig({
 				replacement: fileURLToPath(new URL('./src', import.meta.url)),
 			},
 			{
+				find: 'detent-dial',
+				replacement: fileURLToPath(
+					new URL(
+						'./dev_modules/detent-dial/web/src/lib/index.ts',
+						import.meta.url
+					)
+				),
+			},
+			{
 				find: 'ws-fanout',
 				replacement: fileURLToPath(
 					new URL('./dev_modules/ws-fanout/sender/src', import.meta.url)
@@ -21,5 +30,8 @@ export default defineConfig({
 	},
 	test: {
 		include: ['src/**/*.test.ts'],
+		// linearly 0.39's ES build imports its files without extensions, which
+		// Node refuses; vite resolves them when it bundles the package itself.
+		server: {deps: {inline: ['linearly']}},
 	},
 })
