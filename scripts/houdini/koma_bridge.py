@@ -276,6 +276,25 @@ def camera_focus(cam):
     return None if n is None else round(float(n), 4)
 
 
+def camera_focus_target(cam, unit='m'):
+    """
+    Where a camera with the Koma Lens setup is focused, as a point: the world
+    position of its `koma_focus_target` object in mm (`unit` is what one
+    scene unit is, as for camera_pose). None without a target object. Sent
+    as `plan.focusTarget`: koma's Target focus mode keeps the camera on it
+    through its own lens table.
+    """
+    import hou
+
+    parm = cam.parm('koma_focus_target')
+    target = cam.node(parm.eval()) if parm is not None and parm.eval() else None
+    if target is None:
+        return None
+    p = hou.Vector3(0, 0, 0) * target.worldTransform()
+    k = 1000.0 if unit == 'm' else 1.0
+    return [round(p[0] * k, 4), round(p[1] * k, 4), round(p[2] * k, 4)]
+
+
 def camera_pose(cam, unit='m'):
     """
     A Houdini camera's pose in its parent space: position (pupil) and rotation
@@ -289,6 +308,44 @@ def camera_pose(cam, unit='m'):
         'rotation': [q[0], q[1], q[2], q[3]],
         'unit': unit,
     }
+
+
+def camera_pair(cam):
+    """
+    (rig camera, delivered camera) for a camera of a post-roll setup: the rig
+    shoots wide and unrolled, the delivered frame is a crop of it rolled about
+    the optical axis (koma's `plan.post`). The two are a camera object and its
+    camera child — the rig camera is the parent, with the full sensor as its
+    aperture; the child only adds a roll (rz) and a smaller aperture. Either
+    one may be given. A camera on its own is (cam, None).
+    """
+    def is_cam(n):
+        return n is not None and n.type().name() == 'cam'
+    parent = cam.inputs()[0] if cam.inputs() else None
+    if is_cam(parent):
+        a, b = parent, cam
+    else:
+        kids = [c for c in cam.outputs() if is_cam(c)]
+        if not kids:
+            return cam, None
+        a, b = cam, kids[0]
+    # The wider one is what the rig shoots.
+    wide = lambda n: n.evalParm('aperture') / max(n.evalParm('focal'), 1e-9)
+    return (a, b) if wide(a) >= wide(b) else (b, a)
+
+
+def camera_post(rig_cam, final_cam):
+    """
+    koma's `plan.post` for a delivered camera against the rig camera it is cut
+    from: `roll` = the delivered camera's rotation about the shared optical
+    axis (degrees; koma turns the picture clockwise by it), `zoom` = how much
+    narrower it sees.
+    """
+    rel = final_cam.worldTransform() * rig_cam.worldTransform().inverted()
+    roll = rel.extractRotates(rotate_order='zyx')[2]
+    zoom = (rig_cam.evalParm('aperture') / rig_cam.evalParm('focal')) / (
+        final_cam.evalParm('aperture') / final_cam.evalParm('focal'))
+    return {'roll': round(float(roll), 4) + 0.0, 'zoom': round(float(zoom), 4)}
 
 
 # -----------------------------------------------------------------------------
@@ -421,7 +478,9 @@ class KomaBridge:
                 unit='m', cd_attr='Cd', gamma=1.0, solve_rig=True, focus=True):
         """
         A `setPlan` op for one koma frame from the LED point cloud / camera as
-        they are now. With `focus`, a camera carrying the Koma Lens setup also
+        they are now. A camera with a camera child (or parent) is a post-roll
+        pair (`camera_pair`): the wide one is the pose, the other gives
+        `plan.post`. With `focus`, a camera carrying the Koma Lens setup also
         plans its focus (`cameraConfigs.focusDistance`, normalised through the
         lens table from the camera's focus target).
         """
@@ -429,15 +488,26 @@ class KomaBridge:
         if camera is not None:
             if isinstance(camera, str):
                 camera = hou.node(camera)
+            # A post-roll pair (camera_pair): the rig goes to the wide, unrolled
+            # camera and the plan carries the delivered one's roll and crop.
+            camera, final = camera_pair(camera)
+            if final is not None:
+                plan['post'] = camera_post(camera, final)
             pose = camera_pose(camera, unit)
             pose['frame'] = camera_frame
             plan['camera'] = pose
             if not solve_rig:
                 plan['solveRig'] = False
             if focus:
-                n = camera_focus(camera)
-                if n is not None:
-                    plan['cameraConfigs'] = {'focusDistance': n}
+                # The point when there is one (koma focuses on it through its
+                # own table, in the Target focus mode); else the lens position.
+                point = camera_focus_target(camera, unit)
+                if point is not None:
+                    plan['focusTarget'] = point
+                else:
+                    n = camera_focus(camera)
+                    if n is not None:
+                        plan['cameraConfigs'] = {'focusDistance': n}
         if led_geo is not None:
             plan['led'] = {'rgb': base64.b64encode(led_rgb_bytes(led_geo, cd_attr, gamma)).decode('ascii')}
         return {'op': 'setPlan', 'layer': layer_id, 'frame': int(frame), 'plan': plan}

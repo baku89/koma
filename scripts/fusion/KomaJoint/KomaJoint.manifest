@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "koma",
+	"description": {
+		"": "The joint between two stacked blocks: an upper block with round pockets underneath and the next block with matching bosses on top."
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
