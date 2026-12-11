@@ -215,6 +215,9 @@ const frames = computed<ExhibitFrame[]>(() => {
 				return
 			}
 			for (const layer of previz) {
+				// A previz layer hidden in "Exhibit" stays off the screen (it is
+				// there for the shooting machine's onion skin).
+				if (allowed && !allowed.has(layer)) continue
 				const pv = koma?.shots?.[layer]
 				if (pv) {
 					push(pv, frame, layer, 'previz')
