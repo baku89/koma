@@ -35,6 +35,11 @@ const liveStream = shallowRef<MediaStream | null>(null)
  */
 const liveActive = ref(false)
 const fileHook = createEventHook<{rel: string; size: number; mtime: number}>()
+/**
+ * A state as it is published, for what happens at a moment (a shutter). The
+ * states the relay replays to a screen that connects are not announced here.
+ */
+const stateHook = createEventHook<{topic: string; data: any}>()
 
 let ws: WebSocket | null = null
 let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -95,6 +100,7 @@ function open() {
 				break
 			case 'state':
 				topics[msg.topic] = {data: msg.data, t: msg.t}
+				stateHook.trigger({topic: msg.topic, data: msg.data})
 				break
 			case 'file':
 				fileHook.trigger({rel: msg.rel, size: msg.size, mtime: msg.mtime})
@@ -245,5 +251,6 @@ export function useExhibitRelay() {
 		disconnect,
 		requestLive,
 		onFile: fileHook.on,
+		onState: stateHook.on,
 	}
 }

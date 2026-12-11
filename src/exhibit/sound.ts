@@ -1,5 +1,7 @@
 import {onMounted, onUnmounted, ref, watch} from 'vue'
 
+import {useExhibitRelay} from './relay'
+
 /**
  * Ambient sound for screen A (ADDSUB.md §15): a loop made for the
  * exhibit from the Max Cooper track ("Recursions"), played from `public/sound/`. Plays whenever screen A
@@ -14,8 +16,19 @@ import {onMounted, onUnmounted, ref, watch} from 'vue'
  * projectors switched off for the night, a cable pulled — and brings it back
  * with them. Needs the window-management permission (the kiosk grants it);
  * without it the displays are unknown and the sound stays on.
+ *
+ * Two sounds mark what the shooting machine does: a shutter when it takes a
+ * picture (the `shot` state koma publishes as the shutter goes, the sample koma
+ * plays itself), and an accent when a cut has run to its end (`cut`; a cut
+ * that was stopped makes none). They follow the same switch, volume and
+ * silences as the loop.
  */
 export const SOUND_SRC = 'sound/exhibit-loop.mp3'
+/** What plays when the shooting machine publishes a state of this topic. */
+export const EVENT_SOUNDS: Record<string, string> = {
+	shot: 'sound/Camera-Phone03-1.mp3',
+	cut: 'sound/Accent36-1.mp3',
+}
 
 const VOLUME_KEY = 'exhibit.sound.volume'
 const ENABLED_KEY = 'exhibit.sound.enabled'
@@ -121,6 +134,16 @@ export function useExhibitSound(active: boolean) {
 	})
 	watch(displaysOff, sync)
 
+	const events = new Map<string, HTMLAudioElement>()
+	const {off: stopEvents} = useExhibitRelay().onState(({topic}) => {
+		const sound = events.get(topic)
+		if (!sound || !shouldPlay()) return
+		sound.volume = volume.value
+		sound.currentTime = 0
+		// Blocked autoplay stays silent: these mark a moment, there is nothing to catch up on.
+		void sound.play().catch(() => {})
+	})
+
 	let screenDetails: ScreenDetails | null = null
 	let unmounted = false
 	function updateDisplays() {
@@ -157,6 +180,11 @@ export function useExhibitSound(active: boolean) {
 		audio.loop = true
 		audio.preload = 'auto'
 		audio.volume = volume.value
+		for (const [topic, src] of Object.entries(EVENT_SOUNDS)) {
+			const sound = new Audio(src)
+			sound.preload = 'auto'
+			events.set(topic, sound)
+		}
 		// The displays first: no burst of sound on a load with one missing.
 		void watchDisplays().finally(sync)
 	})
@@ -166,6 +194,8 @@ export function useExhibitSound(active: boolean) {
 		screenDetails?.removeEventListener('screenschange', updateDisplays)
 		audio?.pause()
 		audio = null
+		stopEvents()
+		events.clear()
 	})
 
 	return {enabled, volume, blocked, playing, displaysOff, muted, active}
