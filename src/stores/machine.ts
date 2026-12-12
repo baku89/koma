@@ -791,6 +791,33 @@ export function defineMachineStore(def: MachineDefinition) {
 			return requireClient().feedHold()
 		}
 
+		/**
+		 * Stop what this machine is doing and leave it Idle: nothing if it is
+		 * at rest; otherwise feed hold (a controlled deceleration, no lost
+		 * steps), then, once it stands still, a soft reset, which drops the
+		 * rest of the move and the queued lines (and turns the spindle and
+		 * coolant off) and keeps the position. Homing cannot be held: it is
+		 * reset at once. Resolves true if anything was stopped.
+		 */
+		async function halt() {
+			const c = requireClient()
+			// The polled state can be a poll behind a line just sent.
+			const now = await c
+				.waitFor(() => true, {timeout: 500})
+				.then(s => s.state, () => state.value)
+			const moving = now === 'Run' || now === 'Jog' || now === 'Home'
+			if (!moving && !busy.value && now !== 'Hold') return false
+			if (now !== 'Home' && now !== 'Hold') {
+				await c.feedHold()
+				// Hold:1 is still decelerating; Hold:0 stands still.
+				await c
+					.waitFor(s => s.state === 'Hold' && !s.subState, {timeout: 15000})
+					.catch(() => {})
+			}
+			await reset()
+			return true
+		}
+
 		/** Spindle stop while held (0x9E). Only meaningful right after feedHold. */
 		function spindleStop() {
 			return requireClient().spindleStopToggle()
@@ -935,6 +962,7 @@ export function defineMachineStore(def: MachineDefinition) {
 			reset,
 			restart,
 			feedHold,
+			halt,
 			spindleStop,
 			resume,
 			feedOverride,

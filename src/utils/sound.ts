@@ -37,12 +37,37 @@ function pickVoice(voices: SpeechSynthesisVoice[], lang: string) {
 	return candidates.sort((a, b) => rank(a) - rank(b))[0] ?? null
 }
 
+/** A sound koma makes for its operator, told to whoever mirrors them (the exhibit). */
+export type SoundEvent =
+	| {kind: 'speak'; text: string}
+	| {kind: 'chime'; times: number}
+	| {kind: 'buzz'; buzz: 'done' | 'error'}
+
+const soundListeners = new Set<(e: SoundEvent) => void>()
+
+/** Hear of every `speak` / `chime` / `buzz` as it starts. Returns the off function. */
+export function onSound(listener: (e: SoundEvent) => void) {
+	soundListeners.add(listener)
+	return () => soundListeners.delete(listener)
+}
+
+function announce(e: SoundEvent) {
+	for (const listener of soundListeners) {
+		try {
+			listener(e)
+		} catch {
+			// a listener's trouble is not the sound's
+		}
+	}
+}
+
 /**
  * Reads `text` aloud in the language it appears to be written in (by the
  * script of its letters, see `detectLanguage`), with a voice chosen by
  * language rather than by name so any installed language works.
  */
-export async function speak(text: string) {
+export async function speak(text: string, opts: {volume?: number} = {}) {
+	announce({kind: 'speak', text})
 	const synth = window.speechSynthesis
 
 	if (!synth) {
@@ -61,6 +86,7 @@ export async function speak(text: string) {
 	utterThis.lang = voice?.lang ?? lang
 	if (voice) utterThis.voice = voice
 	utterThis.rate = 1.5
+	if (opts.volume !== undefined) utterThis.volume = opts.volume
 
 	return new Promise((resolve, reject) => {
 		utterThis.onend = resolve
@@ -69,15 +95,29 @@ export async function speak(text: string) {
 	})
 }
 
-export function playSound(src: string): Promise<void> {
+export function playSound(src: string, volume = 0.5): Promise<void> {
 	const sound = new Howl({
 		src: [src],
-		volume: 0.5,
+		volume,
 	})
 	return new Promise(resolve => {
 		sound.once('end', () => resolve())
 		sound.play()
 	})
+}
+
+/**
+ * The chime for "the mill is done": once when a cut ends, `times` in a row
+ * for something larger (a whole sequence run). Never rejects.
+ */
+export async function chime(times = 1, volume = 0.5) {
+	announce({kind: 'chime', times})
+	for (let i = 0; i < times; i++) {
+		// Overlap the tails a little: three in a row read as one signal.
+		const played = playSound('sound/cut-done.mp3', volume).catch(() => {})
+		if (i < times - 1) await new Promise(r => setTimeout(r, 650))
+		else await played
+	}
 }
 
 export function seekAndPlay(
@@ -117,6 +157,7 @@ const BUZZER_GAIN = 0.175
  * two long low ones.
  */
 export function buzz(kind: 'done' | 'error' = 'done') {
+	announce({kind: 'buzz', buzz: kind})
 	try {
 		buzzerContext ??= new AudioContext()
 		const ctx = buzzerContext
