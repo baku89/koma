@@ -43,6 +43,10 @@
 
 - **A/B/C のホーミングが毎回少しずれる件の切り分け** — カメラに乗せたレーザーの点を 2 m 先に出し（0.1° = 3.5 mm）、(a) ホーミング ×5 の点のばらつき、(b) ホーミング無しで +10° → −10° と往復したときの戻り、を比べる。(b) でずれるならギアのバックラッシ（ホーミングの設定では直らない）。その場合は `rig.moveTo` で回転軸の最終アプローチを常に同じ向きにする（− 方向の移動は 2° 行き過ぎてから + で戻る）。boxrig.yaml 側は approach 30 °/min・settle 1 s にした（2026-10-18、`~/Downloads/boxrig.yaml`、未アップロード）。
 
+## Mill（AST200）
+
+- **`start: must_home: true` にする**（2026-12-12、ユーザーの希望）— 電源投入・再起動のあと、ホーミングするまで動かせないようにする（今は `false`）。`$/start/must_home=true` → `$CD=ast200-ultra.yaml`（`machine_query` の書き込み許可に無いので G-code 欄から手で送るか、許可に足す）。起動直後は Alarm になるので、koma の接続（`$I` は Alarm 中も返る）と Unlock / Home の流れを実機で確認。
+
 ## trash
 
 - trash パネル（一覧・Restore・Empty / purge）。データ層は済み（`project.trash`、`_trash/`）。

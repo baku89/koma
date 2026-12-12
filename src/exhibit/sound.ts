@@ -1,5 +1,7 @@
 import {onMounted, onUnmounted, ref, watch} from 'vue'
 
+import {speak} from '@/utils/sound'
+
 import {useExhibitRelay} from './relay'
 
 /**
@@ -17,18 +19,20 @@ import {useExhibitRelay} from './relay'
  * with them. Needs the window-management permission (the kiosk grants it);
  * without it the displays are unknown and the sound stays on.
  *
- * Two sounds mark what the shooting machine does: a shutter when it takes a
+ * What the shooting machine does is heard here too: a shutter when it takes a
  * picture (the `shot` state koma publishes as the shutter goes, the sample koma
- * plays itself), and an accent when a cut has run to its end (`cut`; a cut
- * that was stopped makes none). They follow the same switch, volume and
- * silences as the loop.
+ * plays itself), and everything koma says or sounds for its operator (the
+ * `sound` state: speech, read aloud here by this machine's own voice; the
+ * chime of a finished cut, three for a finished run; the buzzer of a pause
+ * or an error). They follow the same switch, volume and silences as the loop.
  */
 export const SOUND_SRC = 'sound/exhibit-loop.mp3'
 /** What plays when the shooting machine publishes a state of this topic. */
 export const EVENT_SOUNDS: Record<string, string> = {
 	shot: 'sound/Camera-Phone03-1.mp3',
-	cut: 'sound/Accent36-1.mp3',
 }
+const CHIME_SRC = 'sound/cut-done.mp3'
+const BUZZ_SRC = {done: 'sound/buzz-done.mp3', error: 'sound/buzz-error.mp3'}
 
 const VOLUME_KEY = 'exhibit.sound.volume'
 const ENABLED_KEY = 'exhibit.sound.enabled'
@@ -135,7 +139,31 @@ export function useExhibitSound(active: boolean) {
 	watch(displaysOff, sync)
 
 	const events = new Map<string, HTMLAudioElement>()
-	const {off: stopEvents} = useExhibitRelay().onState(({topic}) => {
+	function playOnce(src: string, times = 1) {
+		for (let i = 0; i < times; i++) {
+			setTimeout(() => {
+				if (!shouldPlay()) return
+				const a = new Audio(src)
+				a.volume = volume.value
+				void a.play().catch(() => {})
+			}, i * 650)
+		}
+	}
+	/** koma re-sends its latest states when it reconnects: each is heard once. */
+	let lastSoundAt = 0
+	const {off: stopEvents} = useExhibitRelay().onState(({topic, data}) => {
+		if (topic === 'sound') {
+			if (!shouldPlay() || !data || !(data.t > lastSoundAt)) return
+			lastSoundAt = data.t
+			if (data.kind === 'speak' && typeof data.text === 'string') {
+				void speak(data.text, {volume: volume.value}).catch(() => {})
+			} else if (data.kind === 'chime') {
+				playOnce(CHIME_SRC, Math.min(5, Math.max(1, Number(data.times) || 1)))
+			} else if (data.kind === 'buzz') {
+				playOnce(data.buzz === 'error' ? BUZZ_SRC.error : BUZZ_SRC.done)
+			}
+			return
+		}
 		const sound = events.get(topic)
 		if (!sound || !shouldPlay()) return
 		sound.volume = volume.value

@@ -18,6 +18,7 @@ import {useProjectStore} from '@/stores/project'
 import {useRelayStore, type WantedFile} from '@/stores/relay'
 import {useRemoteJogStore} from '@/stores/remoteJog'
 import {useViewportStore} from '@/stores/viewport'
+import {onSound} from '@/utils/sound'
 
 import {useMillStore, useRigStore} from './stores/machines'
 import {PREVIZ_DIR, usePrevizStore} from './stores/previz'
@@ -112,6 +113,12 @@ export function setupAddsubRelay() {
 			if (cut?.done && project.exhibitSync) relay.publish('cut', {t: cut.t, frame: cut.frame})
 		}
 	)
+
+	// What koma says and sounds for its operator (speech, the cut chime, the
+	// buzzer) is heard at the exhibit too (exhibit/sound.ts).
+	onSound(e => {
+		if (project.exhibitSync) relay.publish('sound', {t: Date.now(), ...e})
+	})
 
 	//--------------------------------------------------------------------------
 	// Sequence (what the SEQUENCE and G-CODE panes show live)

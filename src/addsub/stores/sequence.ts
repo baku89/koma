@@ -40,7 +40,7 @@ import {
 } from '@/utils/fluidnc'
 import type {CompactToolpath} from '@/utils/fluidnc/toolpath.worker'
 import {parseToolpathCached, toolpathTimeAt} from '@/utils/fluidnc/toolpathParser'
-import {buzz, speak} from '@/utils/sound'
+import {buzz, chime, speak} from '@/utils/sound'
 
 import {MILL_SHOOT_POSITION} from '../config'
 import {
@@ -832,6 +832,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			run.linesSent = lines.length
 			await mill.waitIdle({signal: signal()})
 			run.done = true
+			void chime()
 		} catch (e) {
 			run.linesSent = mill.streamProgress?.index ?? run.linesSent
 			run.error = e instanceof Error ? e.message : String(e)
@@ -1038,7 +1039,8 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			}
 			message.value = [auto ? `${frame}F is ready` : `Rig at the plan of ${frame}F`, ...notes].join('. ')
 			if (auto) {
-				buzz('done')
+				// A cut has just chimed for itself.
+				if (!needsCut) buzz('done')
 				for (const note of notes) void speak(note)
 			}
 		} catch (e) {
@@ -1386,7 +1388,7 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 			const hit = PAUSE_LABEL.exec(m.label ?? '')
 			if (hit) return hit[1].trim()
 		}
-		return null
+		return project.addsub.pauseEveryFrame ? '' : null
 	}
 
 	/** Shoot alert (info) telling that a run will pause on this frame. */
@@ -1516,6 +1518,8 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 				}
 			}
 			message.value = ended ?? (continuous.value ? 'Stopped' : 'Done')
+			// The run came to its end (not stopped part-way): three chimes.
+			if (!stopRequested.value) void chime(3)
 		} catch (e) {
 			if (e instanceof SequencePause) {
 				const next = SEQUENCE_STEPS[SEQUENCE_STEPS.indexOf('extend') + 1]
@@ -1556,16 +1560,18 @@ export const useSequenceStore = defineStore('addsub:sequence', () => {
 	}
 
 	/**
-	 * Stop now: abort the current wait and feed-hold both machines. The
-	 * operator clears the hold (resume / reset) from the machine panels.
+	 * Stop now: abort the current wait, and stop whichever machine is moving
+	 * (feed hold, then a soft reset once it stands still), leaving both Idle:
+	 * nothing to clear by hand before the next run. A machine at rest is not
+	 * touched.
 	 */
 	async function stop() {
 		if (!running.value) return
 		stopRequested.value = true
 		abort?.abort()
 		await Promise.allSettled([
-			mill.connected ? mill.feedHold() : Promise.resolve(),
-			rig.connected ? rig.feedHold() : Promise.resolve(),
+			mill.connected ? mill.halt() : Promise.resolve(),
+			rig.connected ? rig.halt() : Promise.resolve(),
 		])
 	}
 

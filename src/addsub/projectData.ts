@@ -146,6 +146,12 @@ export interface AddsubProjectData {
 	settleStill: boolean
 	/** The longest the settle step waits for stillness (ms); then it shoots. */
 	settleMaxMs: number
+	/**
+	 * Pause a sequence run on every frame before the shot (table at park,
+	 * head up), as a "pause" marker does on its frame: for cleaning the cut
+	 * face each time.
+	 */
+	pauseEveryFrame?: boolean
 	/** Feed for rig moves (mm/min). Rotary axes follow the same F word. */
 	rigFeed: number
 	/** Soft travel limits for the rig, checked before every move. */

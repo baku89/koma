@@ -283,6 +283,20 @@ const resumeStep = computed<SequenceStep>({
 				<Tq.InputNumber v-model="project.addsub.autoMoveMaxDistance" :min="0" :max="1000" :precision="0" suffix=" mm" />
 			</Tq.Parameter>
 
+			<Tq.ParameterHeading>Run</Tq.ParameterHeading>
+			<Tq.Parameter
+				label="Pause"
+				icon="mdi:pause-circle-outline"
+				:hint="{
+					title: 'Pause on every frame before the shot',
+					description: 'After the cut, with the table at its park position, the run stops and buzzes so the block can be cleaned; Resume shoots and goes on. A marker labelled “pause…” does the same on its frame alone.',
+				}"
+			>
+				<Tq.InputSwitch
+					:modelValue="project.addsub.pauseEveryFrame ?? false"
+					@update:modelValue="project.addsub.pauseEveryFrame = $event"
+				/>
+			</Tq.Parameter>
 			<Tq.ParameterHeading>Rig</Tq.ParameterHeading>
 			<Tq.Parameter label="Feed" icon="mdi:speedometer" hint="Rig move feed, mm/min">
 				<Tq.InputNumber v-model="project.addsub.rigFeed" :min="1" :max="20000" :step="10" :precision="0" suffix=" mm/min" />
